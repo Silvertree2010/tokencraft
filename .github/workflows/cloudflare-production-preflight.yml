@@ -25,5 +25,5 @@ jobs:
               echo "Cloudflare returned HTTP $status for tokencraft-console deployment access"
               exit 1
             }
-          jq -e '.success == true and (.result | type == "array")' "$RUNNER_TEMP/worker-deployments.json" >/dev/null
+          jq -e '.success == true and (.result.deployments | type == "array")' "$RUNNER_TEMP/worker-deployments.json" >/dev/null
           echo "GitHub Actions authenticated to the production tokencraft-console Worker."
