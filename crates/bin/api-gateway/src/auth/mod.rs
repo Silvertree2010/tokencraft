@@ -2,6 +2,7 @@
 //! cookie helpers, and the flow logic (`service`). Handlers stay thin over this.
 
 pub mod cookie;
+pub mod craft_identity;
 pub mod email;
 pub mod github;
 pub mod google;

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "TokenCraft API",
-    "description": "Discover model offers, quote and submit work, and inspect request and usage evidence. Interactive account operations use the `foundation_session` HttpOnly cookie. Project bearer keys authorize native and compatible request operations.",
+    "description": "Discover model offers, quote and submit work, and inspect request and usage evidence. Interactive account operations use a Secure application session cookie when hosted. Project bearer keys authorize native and compatible request operations.",
     "license": {
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
@@ -184,6 +184,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -224,6 +227,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       },
@@ -275,6 +281,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -327,6 +336,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -394,6 +406,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -450,6 +465,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -493,6 +511,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       },
@@ -546,6 +567,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -601,6 +625,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -644,6 +671,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -696,6 +726,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -772,6 +805,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -823,6 +859,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -883,6 +922,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -952,6 +994,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -1030,6 +1075,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -1348,6 +1396,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -1463,6 +1514,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -1634,6 +1688,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       },
@@ -1658,6 +1715,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -1684,6 +1744,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -1710,6 +1773,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -1749,6 +1815,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -1788,8 +1857,285 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
+      }
+    },
+    "/v1/auth/craft": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "craft_available",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CraftAvailability"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/craft/callback": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "craft_callback",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Redirect to the TokenCraft console"
+          }
+        }
+      }
+    },
+    "/v1/auth/craft/confirm": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "craft_confirm",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmCraftLink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Existing profile linked"
+          },
+          "401": {
+            "description": "Proof expired"
+          },
+          "403": {
+            "description": "Invalid origin or stale proof"
+          },
+          "409": {
+            "description": "Profile needs review"
+          }
+        }
+      }
+    },
+    "/v1/auth/craft/github/callback": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "craft_github_callback",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Continue to fresh ArtCraft ID sign-in after proving existing GitHub ownership"
+          }
+        }
+      }
+    },
+    "/v1/auth/craft/google/callback": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "craft_google_callback",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Continue to fresh ArtCraft ID sign-in after proving existing Google ownership"
+          }
+        }
+      }
+    },
+    "/v1/auth/craft/provision": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "craft_provision",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmCraftProvision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CraftProvisioned"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in expired"
+          },
+          "403": {
+            "description": "Invalid origin or unverified email"
+          },
+          "409": {
+            "description": "An existing profile requires ownership proof"
+          }
+        }
+      }
+    },
+    "/v1/auth/craft/start": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "craft_start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CraftStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CraftAuthorization"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid legacy proof"
+          },
+          "403": {
+            "description": "Invalid browser origin"
+          },
+          "503": {
+            "description": "Identity unavailable"
+          }
+        }
       }
     },
     "/v1/auth/email": {
@@ -1849,6 +2195,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -1897,6 +2246,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -2009,6 +2361,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -2065,6 +2420,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -2111,6 +2469,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -2139,6 +2500,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -2168,6 +2532,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -2280,6 +2647,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -2401,6 +2771,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -2426,6 +2799,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       },
@@ -2463,6 +2839,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -2502,6 +2881,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -2604,6 +2986,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       },
@@ -2676,6 +3061,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -2730,6 +3118,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -2784,6 +3175,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -2863,6 +3257,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -3015,6 +3412,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -3383,6 +3783,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -3434,6 +3837,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -3494,6 +3900,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       },
@@ -3552,6 +3961,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -3638,6 +4050,9 @@
           },
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       },
@@ -3713,6 +4128,9 @@
           },
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -3865,6 +4283,9 @@
           },
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -3944,6 +4365,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -4172,6 +4596,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -4459,6 +4886,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -4654,6 +5084,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -4754,6 +5187,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       },
@@ -4801,6 +5237,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -4855,6 +5294,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -4909,6 +5351,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       },
@@ -4974,6 +5419,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -5060,6 +5508,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -5129,6 +5580,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -5186,6 +5640,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -5253,6 +5710,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -5313,6 +5773,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -5392,6 +5855,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -5443,6 +5909,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -5500,6 +5969,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       },
@@ -5591,6 +6063,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -5688,6 +6163,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -5755,6 +6233,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       },
@@ -5813,6 +6294,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -5880,6 +6364,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -5966,6 +6453,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -6026,6 +6516,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       },
@@ -6090,6 +6583,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -6153,6 +6649,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -6230,6 +6729,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -6288,6 +6790,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -6425,6 +6930,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -6464,6 +6972,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -6513,6 +7024,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -6759,6 +7273,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       },
@@ -6926,6 +7443,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -7029,6 +7549,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -7169,6 +7692,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -7301,6 +7827,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -7408,6 +7937,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -7512,6 +8044,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -7603,6 +8138,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -7706,6 +8244,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -7794,6 +8335,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -7888,6 +8432,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -7981,6 +8528,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -8074,6 +8624,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -8179,6 +8732,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -8295,6 +8851,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -8369,6 +8928,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -8443,6 +9005,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -8844,6 +9409,9 @@
           },
           {
             "api_key": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -8899,6 +9467,9 @@
         "security": [
           {
             "session_cookie": []
+          },
+          {
+            "craft_session_cookie": []
           }
         ]
       }
@@ -12082,6 +12653,34 @@
           }
         }
       },
+      "ConfirmCraftLink": {
+        "type": "object",
+        "required": [
+          "confirmed"
+        ],
+        "properties": {
+          "confirmed": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConfirmCraftProvision": {
+        "type": "object",
+        "required": [
+          "confirmed",
+          "attempt"
+        ],
+        "properties": {
+          "attempt": {
+            "type": "string"
+          },
+          "confirmed": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "ConnectInput": {
         "type": "object",
         "required": [
@@ -12212,6 +12811,155 @@
             "description": "Sum of the latest posted amounts in decimal nano-USD."
           }
         }
+      },
+      "CraftAuthorization": {
+        "type": "object",
+        "required": [
+          "authorization_url"
+        ],
+        "properties": {
+          "authorization_url": {
+            "type": "string"
+          }
+        }
+      },
+      "CraftAvailability": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "enterprise_sso",
+          "legacy_github_proof",
+          "legacy_google_proof"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "enterprise_sso": {
+            "type": "boolean"
+          },
+          "legacy_artcraft_portal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "legacy_github_proof": {
+            "type": "boolean"
+          },
+          "legacy_google_proof": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CraftProvisioned": {
+        "type": "object",
+        "required": [
+          "redirect_to"
+        ],
+        "properties": {
+          "redirect_to": {
+            "type": "string"
+          }
+        }
+      },
+      "CraftStart": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "sign_in"
+                ]
+              },
+              "invitation": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "organization": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "email",
+              "password",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "connect"
+                ]
+              },
+              "email": {
+                "type": "string"
+              },
+              "organization": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "password": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "connect_github"
+                ]
+              },
+              "organization": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "connect_google"
+                ]
+              },
+              "organization": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        ]
       },
       "CreateApiKeyBody": {
         "type": "object",
@@ -20154,6 +20902,12 @@
         "type": "http",
         "scheme": "bearer",
         "description": "Request-bound completion token supplied to an opted-in connector."
+      },
+      "craft_session_cookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-tokencraft-shared",
+        "description": "Opaque host-only session issued after Craft Identity sign-in"
       },
       "project_api_key": {
         "type": "http",

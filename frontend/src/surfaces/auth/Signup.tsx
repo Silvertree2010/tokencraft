@@ -6,7 +6,7 @@ import { useAuth } from "@/lib/auth";
 import { gatewayEnabled } from "@/lib/gateway";
 import { defaultSignupDestination, isConnectDestination } from "@/lib/onboarding";
 import { safeRedirectPath } from "@/lib/redirect";
-import { AuthCard, Divider, SsoRow } from "./AuthCard";
+import { ArtCraftSignIn, AuthCard, Divider, SsoRow } from "./AuthCard";
 
 export default function Signup() {
   const navigate = useNavigate();
@@ -48,6 +48,7 @@ export default function Signup() {
         </>
       }
     >
+      <ArtCraftSignIn />
       <SsoRow
         onSignedIn={() => navigate(destination, { replace: true })}
         destination={destination}

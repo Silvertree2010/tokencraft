@@ -1,0 +1,474 @@
+use std::io::Read;
+use std::time::Duration;
+
+use anyhow::Context;
+
+use axum::http::HeaderMap;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use chrono::{DateTime, SecondsFormat, Utc};
+use ids::UserId;
+use reqwest::{Certificate, Client, StatusCode, Url};
+use serde::{de::DeserializeOwned, Deserialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use super::cookie::{read_cookie, SessionCookie};
+use super::google::GoogleProofAuth;
+use crate::error::{ApiError, ApiResult};
+
+pub(crate) const SESSION_COOKIE: &str = "__Host-tokencraft-shared";
+pub(crate) const BROWSER_COOKIE: &str = "__Host-tokencraft-shared-browser";
+pub(crate) const CONFIRM_COOKIE: &str = "__Host-tokencraft-shared-confirm";
+pub(crate) const PROVISION_COOKIE: &str = "__Host-tokencraft-shared-provision";
+pub(crate) const GITHUB_PROOF_COOKIE: &str = "__Host-tokencraft-github-proof";
+pub(crate) const GOOGLE_PROOF_COOKIE: &str = "__Host-tokencraft-google-proof";
+pub(crate) const CALLBACK: &str = "/v1/auth/craft/callback";
+pub(crate) const GITHUB_CALLBACK: &str = "/v1/auth/craft/github/callback";
+pub(crate) const GOOGLE_CALLBACK: &str = "/v1/auth/craft/google/callback";
+pub(crate) const FLOW_SECONDS: i64 = 300;
+
+pub struct CraftIdentity {
+  http: Client,
+  api: Url,
+  issuer: Url,
+  secret: String,
+  origin: String,
+  pub(crate) legacy_artcraft_portal: Option<Url>,
+  pub(crate) legacy_google: Option<GoogleProofAuth>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BrowserStart {
+  authorization_url: String,
+  browser_binding: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BrowserFinish {
+  pub sign_in: String,
+  pub linked: bool,
+  pub provisioning: Option<ProvisioningIdentity>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProvisioningIdentity {
+  pub principal_id: String,
+  pub verified_email: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", untagged)]
+pub(crate) enum Provisioning {
+  Linked {
+    #[serde(rename = "localAccountId")]
+    local_account_id: String,
+  },
+  Reserved {
+    #[serde(rename = "operationId")]
+    operation_id: String,
+  },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct IssuedSession {
+  pub session: String,
+  pub local_account_id: String,
+  pub expires_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalAccount {
+  local_account_id: String,
+}
+
+impl CraftIdentity {
+  pub(crate) fn from_env(cfg: &config::Config) -> anyhow::Result<Option<Self>> {
+    use std::env::var_os;
+    let trust = var_os("TOKENCRAFT_CRAFT_IDENTITY_CA_FILE");
+    let (api, issuer, secret) = match (
+      var_os("TOKENCRAFT_CRAFT_IDENTITY_ORIGIN"),
+      var_os("TOKENCRAFT_CRAFT_IDENTITY_ISSUER"),
+      var_os("TOKENCRAFT_CRAFT_IDENTITY_SECRET"),
+    ) {
+      (None, None, None) => {
+        anyhow::ensure!(trust.is_none(), "TOKENCRAFT_CRAFT_IDENTITY_CA_FILE requires Craft Identity configuration");
+        return Ok(None);
+      }
+      (Some(api), Some(issuer), Some(secret)) => (api, issuer, secret),
+      _ => anyhow::bail!("set all three TOKENCRAFT_CRAFT_IDENTITY settings"),
+    };
+    let read = |value: std::ffi::OsString| {
+      value
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("invalid TOKENCRAFT_CRAFT_IDENTITY setting"))
+    };
+    let local = cfg.environment.is_dev();
+    let ca_bundle = trust.map(|path| -> anyhow::Result<Vec<u8>> {
+      let mut pem = Vec::new();
+      std::fs::File::open(path).context("open TOKENCRAFT_CRAFT_IDENTITY_CA_FILE")?
+        .take(65_537).read_to_end(&mut pem)?;
+      anyhow::ensure!(pem.len() <= 65_536, "Craft Identity CA file exceeds 64 KiB");
+      Ok(pem)
+    }).transpose()?;
+    let mut config = Self::new_with_ca(
+      &read(api)?,
+      &read(issuer)?,
+      read(secret)?,
+      &cfg.app_base_url,
+      local,
+      ca_bundle.as_deref(),
+    )?;
+    if let Some(portal) = var_os("TOKENCRAFT_ARTCRAFT_PORTAL_URL") {
+      let mut url = trusted_url(&read(portal)?, local)?;
+      anyhow::ensure!(url.path() == "/auth/craft", "TOKENCRAFT_ARTCRAFT_PORTAL_URL must end in /auth/craft");
+      url.query_pairs_mut().append_pair("continue", "tokencraft");
+      config.legacy_artcraft_portal = Some(url);
+    }
+    match (var_os("TOKENCRAFT_LEGACY_GOOGLE_CLIENT_ID"), var_os("TOKENCRAFT_LEGACY_GOOGLE_CLIENT_SECRET")) {
+      (None, None) => {}
+      (Some(id), Some(secret)) => config = config.with_legacy_google(GoogleProofAuth::new(read(id)?, read(secret)?)?),
+      _ => anyhow::bail!("set both TOKENCRAFT_LEGACY_GOOGLE OAuth credentials"),
+    }
+    Ok(Some(config))
+  }
+
+  pub fn new(
+    api: &str,
+    issuer: &str,
+    secret: String,
+    origin: &str,
+    local: bool,
+  ) -> anyhow::Result<Self> {
+    Self::new_with_ca(api, issuer, secret, origin, local, None)
+  }
+
+  fn new_with_ca(
+    api: &str,
+    issuer: &str,
+    secret: String,
+    origin: &str,
+    local: bool,
+    ca_bundle: Option<&[u8]>,
+  ) -> anyhow::Result<Self> {
+    let api = trusted_url(api, local)?;
+    let issuer = trusted_url(issuer, local)?;
+    let app = trusted_url(origin, local)?;
+    anyhow::ensure!(
+      api.path() == "/" && app.path() == "/" && !issuer.path().ends_with('/') && is_handle(&secret),
+      "invalid Craft Identity origin, issuer, or product secret"
+    );
+    let mut http = Client::builder()
+      .redirect(reqwest::redirect::Policy::none())
+      .no_proxy()
+      .connect_timeout(Duration::from_millis(750))
+      .timeout(Duration::from_secs(2));
+    if let Some(pem) = ca_bundle {
+      anyhow::ensure!(api.scheme() == "https", "Craft Identity CA requires an HTTPS origin");
+      let certificates = Certificate::from_pem_bundle(pem).context("decode Craft Identity CA file")?;
+      anyhow::ensure!(!certificates.is_empty(), "Craft Identity CA file must contain a certificate");
+      http = http.tls_built_in_root_certs(false);
+      for certificate in certificates {
+        http = http.add_root_certificate(certificate);
+      }
+    }
+    Ok(Self {
+      http: http.build()?,
+      api,
+      issuer,
+      secret,
+      origin: app.origin().ascii_serialization(),
+      legacy_artcraft_portal: None,
+      legacy_google: None,
+    })
+  }
+
+  pub fn with_legacy_google(mut self, verifier: GoogleProofAuth) -> Self {
+    self.legacy_google = Some(verifier);
+    self
+  }
+
+  pub(crate) fn require_origin(&self, headers: &HeaderMap) -> ApiResult<()> {
+    let mut origins = headers.get_all(axum::http::header::ORIGIN).iter();
+    if origins.next().and_then(|value| value.to_str().ok()) != Some(self.origin.as_str())
+      || origins.next().is_some()
+    {
+      return Err(ApiError::Forbidden(
+        "this request must come from TokenCraft".into(),
+      ));
+    }
+    Ok(())
+  }
+
+  pub(crate) fn callback_uri(&self, path: &str) -> String {
+    format!("{}{path}", self.origin)
+  }
+
+  async fn call<T: DeserializeOwned>(&self, route: &str, input: Value) -> ApiResult<T> {
+    let url = self
+      .api
+      .join(&format!("v1/products/tokencraft/{route}"))
+      .map_err(|_| unavailable())?;
+    let mut response = self
+      .http
+      .post(url)
+      .bearer_auth(&self.secret)
+      .json(&input)
+      .send()
+      .await
+      .map_err(|_| unavailable())?;
+    let status = response.status();
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| unavailable())? {
+      if body.len() + chunk.len() > 24 * 1024 {
+        return Err(unavailable());
+      }
+      body.extend_from_slice(&chunk);
+    }
+    if status != StatusCode::OK {
+      let value: Value = serde_json::from_slice(&body).map_err(|_| unavailable())?;
+      return Err(match (status, value.get("error").and_then(Value::as_str)) {
+        (StatusCode::UNAUTHORIZED, Some("invalid_session")) => invalid_session(),
+        (StatusCode::BAD_REQUEST, Some("unknown_enterprise_organization")) => {
+          ApiError::BadRequest("Use the domain your organization provided.".into())
+        }
+        (StatusCode::FORBIDDEN, Some("recent_proof_required")) => {
+          ApiError::Forbidden("sign in to both accounts again".into())
+        }
+        (StatusCode::CONFLICT, code) => {
+          let message = "This account needs review before it can be connected.";
+          let reference = value.get("reviewReference").and_then(Value::as_str).filter(|reference| {
+            code == Some("account_conflict") && reference.len() == 36
+              && reference.split('-').zip([8, 4, 4, 4, 12]).all(|(part, size)| {
+                part.len() == size && part.bytes().all(|byte| byte.is_ascii_hexdigit())
+              })
+          });
+          ApiError::Conflict(match reference {
+            Some(reference) => format!("{message} Share review reference {reference} with TokenCraft support."),
+            None => message.into(),
+          })
+        }
+        _ => unavailable(),
+      });
+    }
+    serde_json::from_slice(&body).map_err(|_| unavailable())
+  }
+
+  pub(crate) async fn supports_enterprise_sso(&self) -> bool {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Options {
+      enterprise_sso: bool,
+    }
+    self.call::<Options>("browser/options", json!({})).await.is_ok_and(|options| options.enterprise_sso)
+  }
+
+  pub(crate) async fn start(&self, reauthenticate: bool, organization: Option<&str>) -> ApiResult<(String, String, String)> {
+    let mut input = json!({ "reauthenticate": reauthenticate });
+    if let Some(organization) = organization {
+      if organization.len() > 255 {
+        return Err(ApiError::BadRequest("Use the domain your organization provided.".into()));
+      }
+      input["organization"] = json!(organization);
+    }
+    let result: BrowserStart = self
+      .call("browser/start", input)
+      .await?;
+    let url = Url::parse(&result.authorization_url).map_err(|_| unavailable())?;
+    let callback = format!("{}{CALLBACK}", self.origin);
+    let values = |name: &str| {
+      url
+        .query_pairs()
+        .filter_map(|(key, value)| (key == name).then_some(value))
+        .collect::<Vec<_>>()
+    };
+    let state = values("state");
+    if url.origin() != self.issuer.origin()
+      || !url.username().is_empty()
+      || url.password().is_some()
+      || url.fragment().is_some()
+      || url.path() != format!("{}/protocol/openid-connect/auth", self.issuer.path())
+      || values("redirect_uri") != [callback.as_str()]
+      || state.len() != 1
+      || !is_handle(&state[0])
+      || !is_handle(&result.browser_binding)
+    {
+      return Err(unavailable());
+    }
+    Ok((
+      url.to_string(),
+      state[0].to_string(),
+      result.browser_binding,
+    ))
+  }
+
+  pub(crate) async fn finish(
+    &self,
+    state: &str,
+    code: &str,
+    binding: &str,
+  ) -> ApiResult<BrowserFinish> {
+    let result: BrowserFinish = self
+      .call(
+        "browser/finish",
+        json!({ "state": state, "code": code, "browserBinding": binding }),
+      )
+      .await?;
+    if !is_handle(&result.sign_in) {
+      return Err(unavailable());
+    }
+    Ok(result)
+  }
+
+  pub(crate) async fn linked(&self, user: &UserId) -> ApiResult<bool> {
+    #[derive(Deserialize)]
+    struct LinkStatus {
+      linked: bool,
+    }
+    let result: LinkStatus = self
+      .call(
+        "account-links/status",
+        json!({ "localAccountId": user.as_str() }),
+      )
+      .await?;
+    Ok(result.linked)
+  }
+
+  pub(crate) async fn begin_provisioning(&self, sign_in: &str) -> ApiResult<Provisioning> {
+    self.call("provisioning/begin", json!({ "signIn": sign_in })).await
+  }
+
+  pub(crate) async fn cancel_provisioning(&self, sign_in: &str, operation: &str) -> ApiResult<()> {
+    let _: Value = self.call("provisioning/cancel", json!({ "signIn": sign_in, "operationId": operation })).await?;
+    Ok(())
+  }
+
+  pub(crate) async fn complete_provisioning(&self, sign_in: &str, operation: &str, user: &UserId) -> ApiResult<()> {
+    let result: LocalAccount = self.call("provisioning/complete", json!({
+      "signIn": sign_in, "operationId": operation, "localAccountId": user.as_str(),
+    })).await?;
+    if result.local_account_id != user.as_str() {
+      return Err(unavailable());
+    }
+    Ok(())
+  }
+
+  pub(crate) async fn link(
+    &self,
+    sign_in: &str,
+    user: &UserId,
+    authenticated_at: DateTime<Utc>,
+  ) -> ApiResult<()> {
+    let result: LocalAccount = self.call("account-links", json!({
+          "signIn": sign_in, "localAccountId": user.as_str(),
+          "localAuthenticatedAt": authenticated_at.to_rfc3339_opts(SecondsFormat::Millis, true), "confirmed": true,
+    })).await?;
+    if result.local_account_id != user.as_str() {
+      return Err(unavailable());
+    }
+    Ok(())
+  }
+
+  pub(crate) async fn issue(&self, sign_in: &str) -> ApiResult<IssuedSession> {
+    let result: IssuedSession = self
+      .call("sessions/issue", json!({ "signIn": sign_in }))
+      .await?;
+    if !is_handle(&result.session)
+      || result.expires_at <= Utc::now()
+      || result.local_account_id.parse::<UserId>().is_err()
+    {
+      return Err(unavailable());
+    }
+    Ok(result)
+  }
+
+  pub(crate) async fn check(&self, session: &str) -> ApiResult<UserId> {
+    let result: LocalAccount = self
+      .call("sessions/check", json!({ "session": session }))
+      .await?;
+    result.local_account_id.parse().map_err(|_| unavailable())
+  }
+
+  pub(crate) async fn revoke(&self, session: &str) -> ApiResult<()> {
+    let _: Value = self
+      .call("sessions/revoke", json!({ "session": session }))
+      .await?;
+    Ok(())
+  }
+}
+
+fn trusted_url(input: &str, local: bool) -> anyhow::Result<Url> {
+  let url = Url::parse(input).map_err(|_| anyhow::anyhow!("invalid Craft Identity URL"))?;
+  let secure = url.scheme() == "https"
+    || (local
+      && url.scheme() == "http"
+      && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")));
+  anyhow::ensure!(
+    secure
+      && url.username().is_empty()
+      && url.password().is_none()
+      && url.query().is_none()
+      && url.fragment().is_none(),
+    "Craft Identity URLs require HTTPS and must omit credentials, queries, and fragments"
+  );
+  Ok(url)
+}
+
+pub(crate) fn digest(handle: &str) -> [u8; 32] {
+  Sha256::digest(handle.as_bytes()).into()
+}
+
+pub(crate) fn new_handle() -> String {
+  URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
+}
+
+pub(crate) fn pkce_challenge(verifier: &str) -> String {
+  URL_SAFE_NO_PAD.encode(digest(verifier))
+}
+
+pub(crate) fn is_handle(handle: &str) -> bool {
+  handle.len() == 43
+    && URL_SAFE_NO_PAD
+      .decode(handle)
+      .is_ok_and(|value| value.len() == 32)
+}
+
+pub(crate) fn opaque_cookie<'a>(headers: &'a HeaderMap, name: &str) -> SessionCookie<'a> {
+  match read_cookie(headers, name) {
+    SessionCookie::Token(token) if !is_handle(token) => SessionCookie::Invalid,
+    cookie => cookie,
+  }
+}
+
+pub(crate) fn cookie(name: &str, value: &str, age: i64) -> String {
+  format!("{name}={value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={age}")
+}
+
+pub(crate) fn unavailable() -> ApiError {
+  ApiError::ServiceUnavailable("Craft Identity is temporarily unavailable".into())
+}
+
+pub(crate) fn invalid_session() -> ApiError {
+  ApiError::Unauthorized("invalid session".into())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{new_handle, CraftIdentity};
+
+  #[test]
+  fn rejects_missing_certificates_and_plaintext_origins_when_a_private_ca_is_configured() {
+    let configure = |api, ca| {
+      CraftIdentity::new_with_ca(api, "https://auth-staging.example/realms/craft-staging",
+        new_handle(), "https://tokencraft-staging.example", true, Some(ca))
+    };
+    let error = configure("https://bingo-staging.example", b"").err().expect("empty bundle");
+    assert!(error.to_string().contains("must contain a certificate"));
+    let error = configure("http://localhost:8443", b"").err().expect("plaintext origin");
+    assert!(error.to_string().contains("requires an HTTPS origin"));
+  }
+}

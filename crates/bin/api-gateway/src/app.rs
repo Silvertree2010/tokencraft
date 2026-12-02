@@ -76,6 +76,7 @@ pub async fn run(mut cfg: config::Config) -> anyhow::Result<()> {
   let state = AppState {
     pool,
     jwt: Arc::new(JwtKeys::new(&cfg.session_secret)),
+    craft_identity: crate::auth::craft_identity::CraftIdentity::from_env(&cfg)?.map(Arc::new),
     cookie_domain: cfg.cookie_domain.clone(),
     cookie_secure: cfg.cookie_secure,
     app_base_url: cfg.app_base_url.clone(),
@@ -302,6 +303,13 @@ fn build_router_inner(
     .route("/v1/auth/login", post(auth::login_handler))
     .route("/v1/auth/logout", post(auth::logout_handler))
     .route("/v1/auth/me", get(auth::me_handler))
+    .route("/v1/auth/craft", get(auth::craft_available))
+    .route("/v1/auth/craft/start", post(auth::craft_start))
+    .route(crate::auth::craft_identity::CALLBACK, get(auth::craft_callback))
+    .route(crate::auth::craft_identity::GITHUB_CALLBACK, get(auth::craft_github_callback))
+    .route(crate::auth::craft_identity::GOOGLE_CALLBACK, get(auth::craft_google_callback))
+    .route("/v1/auth/craft/confirm", post(auth::craft_confirm))
+    .route("/v1/auth/craft/provision", post(auth::craft_provision))
     .route("/v1/auth/oauth/:provider/callback", post(auth::oauth_callback_handler))
     // account security: password, email, forgot/reset, sessions
     .route("/v1/auth/password", put(account::change_password_handler))
