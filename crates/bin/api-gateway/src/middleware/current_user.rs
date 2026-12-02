@@ -113,7 +113,7 @@ async fn credential(headers: &HeaderMap, state: &AppState) -> Result<Credential,
     SessionCookie::Token(token) => {
       let client = state.craft_identity.as_ref().ok_or_else(craft::unavailable)?;
       let user = client.check(token).await?;
-      Ok(Credential::Shared { digest: craft::digest(token), user })
+      Ok(Credential::Shared { digest: client.handle_digest(token), user })
     }
     SessionCookie::Missing => Ok(Credential::Legacy(session_claims(headers, state)?)),
     SessionCookie::Invalid => Err(craft::invalid_session()),

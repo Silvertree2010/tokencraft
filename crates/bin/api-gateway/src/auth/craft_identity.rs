@@ -8,6 +8,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::{DateTime, SecondsFormat, Utc};
 use ids::UserId;
 use reqwest::{Certificate, Client, StatusCode, Url};
+use ring::hmac;
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -33,6 +34,8 @@ pub struct CraftIdentity {
   issuer: Url,
   secret: String,
   origin: String,
+  lookup_key: hmac::Key,
+  provision_key: hmac::Key,
   pub(crate) legacy_artcraft_portal: Option<Url>,
   pub(crate) legacy_google: Option<GoogleProofAuth>,
 }
@@ -120,6 +123,7 @@ impl CraftIdentity {
       &read(issuer)?,
       read(secret)?,
       &cfg.app_base_url,
+      &cfg.session_secret,
       local,
       ca_bundle.as_deref(),
     )?;
@@ -142,9 +146,10 @@ impl CraftIdentity {
     issuer: &str,
     secret: String,
     origin: &str,
+    session_secret: &str,
     local: bool,
   ) -> anyhow::Result<Self> {
-    Self::new_with_ca(api, issuer, secret, origin, local, None)
+    Self::new_with_ca(api, issuer, secret, origin, session_secret, local, None)
   }
 
   fn new_with_ca(
@@ -152,6 +157,7 @@ impl CraftIdentity {
     issuer: &str,
     secret: String,
     origin: &str,
+    session_secret: &str,
     local: bool,
     ca_bundle: Option<&[u8]>,
   ) -> anyhow::Result<Self> {
@@ -176,12 +182,16 @@ impl CraftIdentity {
         http = http.add_root_certificate(certificate);
       }
     }
+    let root = hmac::Key::new(hmac::HMAC_SHA256, session_secret.as_bytes());
+    let derive = |domain: &[u8]| hmac::Key::new(hmac::HMAC_SHA256, hmac::sign(&root, domain).as_ref());
     Ok(Self {
       http: http.build()?,
       api,
       issuer,
       secret,
       origin: app.origin().ascii_serialization(),
+      lookup_key: derive(b"tokencraft/craft-identity/lookup/v1"),
+      provision_key: derive(b"tokencraft/craft-identity/consent/v1"),
       legacy_artcraft_portal: None,
       legacy_google: None,
     })
@@ -190,6 +200,22 @@ impl CraftIdentity {
   pub fn with_legacy_google(mut self, verifier: GoogleProofAuth) -> Self {
     self.legacy_google = Some(verifier);
     self
+  }
+
+  pub(crate) fn handle_digest(&self, handle: &str) -> [u8; 32] {
+    let mut digest = [0; 32];
+    digest.copy_from_slice(hmac::sign(&self.lookup_key, handle.as_bytes()).as_ref());
+    digest
+  }
+
+  pub(crate) fn provision_attempt(&self, handle: &str) -> String {
+    URL_SAFE_NO_PAD.encode(hmac::sign(&self.provision_key, handle.as_bytes()).as_ref())
+  }
+
+  pub(crate) fn verify_provision_attempt(&self, handle: &str, attempt: &str) -> bool {
+    attempt.len() == 43 && URL_SAFE_NO_PAD.decode(attempt).is_ok_and(|tag| {
+      hmac::verify(&self.provision_key, handle.as_bytes(), &tag).is_ok()
+    })
   }
 
   pub(crate) fn require_origin(&self, headers: &HeaderMap) -> ApiResult<()> {
@@ -416,17 +442,15 @@ fn trusted_url(input: &str, local: bool) -> anyhow::Result<Url> {
   Ok(url)
 }
 
-// The lookup key is derived from a 32-byte random OAuth or session handle.
-pub(crate) fn digest(handle: &str) -> [u8; 32] {
-  Sha256::digest(handle.as_bytes()).into()
-}
-
 pub(crate) fn new_handle() -> String {
   URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
 }
 
-pub(crate) fn pkce_challenge(verifier: &str) -> String {
-  URL_SAFE_NO_PAD.encode(digest(verifier))
+pub(crate) fn new_pkce_pair() -> (String, String) {
+  let verifier = new_handle();
+  // S256 hashes the ASCII verifier as specified by PKCE.
+  let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+  (verifier, challenge)
 }
 
 pub(crate) fn is_handle(handle: &str) -> bool {
@@ -457,7 +481,7 @@ pub(crate) fn invalid_session() -> ApiError {
 
 #[cfg(test)]
 mod tests {
-  use super::{new_handle, trusted_url, CraftIdentity};
+  use super::{new_handle, trusted_url, CraftIdentity, Engine, URL_SAFE_NO_PAD};
 
   #[test]
   fn rejects_userinfo_in_configured_identity_urls() {
@@ -467,10 +491,27 @@ mod tests {
   }
 
   #[test]
+  fn consent_attempts_are_bound_to_the_handle_and_separate_from_lookups() {
+    let configure = |session_secret| CraftIdentity::new(
+      "https://bingo.fixture.test", "https://login.fixture.test/realms/craft",
+      new_handle(), "https://console.fixture.test", session_secret, false,
+    ).unwrap();
+    let client = configure("fixture-session-secret");
+    let peer = configure("fixture-session-secret");
+    let handle = new_handle();
+    let attempt = client.provision_attempt(&handle);
+    assert!(peer.verify_provision_attempt(&handle, &attempt));
+    assert!(!peer.verify_provision_attempt(&new_handle(), &attempt));
+    assert!(!configure("different-fixture-key").verify_provision_attempt(&handle, &attempt));
+    assert_ne!(client.handle_digest(&handle).as_slice(), URL_SAFE_NO_PAD.decode(attempt).unwrap());
+    assert_eq!(client.handle_digest(&handle), peer.handle_digest(&handle));
+  }
+
+  #[test]
   fn rejects_missing_certificates_and_plaintext_origins_when_a_private_ca_is_configured() {
     let configure = |api, ca| {
       CraftIdentity::new_with_ca(api, "https://auth-staging.example/realms/craft-staging",
-        new_handle(), "https://tokencraft-staging.example", true, Some(ca))
+        new_handle(), "https://tokencraft-staging.example", "fixture-session-secret", true, Some(ca))
     };
     let error = configure("https://bingo-staging.example", b"").err().expect("empty bundle");
     assert!(error.to_string().contains("must contain a certificate"));

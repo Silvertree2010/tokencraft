@@ -166,8 +166,8 @@ async fn start_shared_flow(
   let (authorization_url, oauth_state, binding) = client.start(proof.is_some(), organization).await?;
   queries::save_browser_flow(
     &state.pool,
-    &craft::digest(&oauth_state),
-    &craft::digest(&binding),
+    &client.handle_digest(&oauth_state),
+    &client.handle_digest(&binding),
     proof,
     invitation_code,
     return_to,
@@ -188,8 +188,7 @@ async fn start_provider_proof(
   }
   let oauth_state = craft::new_handle();
   let binding = craft::new_handle();
-  let verifier = craft::new_handle();
-  let challenge = craft::pkce_challenge(&verifier);
+  let (verifier, challenge) = craft::new_pkce_pair();
   let callback = client.callback_uri(provider.callback());
   let (url, nonce, other_cookie) = match provider {
     LegacyProvider::Github => {
@@ -202,7 +201,7 @@ async fn start_provider_proof(
       (google.proof_url(&callback, &oauth_state, &challenge, &nonce), Some(nonce), GITHUB_PROOF_COOKIE)
     }
   };
-  queries::save_provider_flow(&state.pool, provider.name(), &craft::digest(&oauth_state), &craft::digest(&binding),
+  queries::save_provider_flow(&state.pool, provider.name(), &client.handle_digest(&oauth_state), &client.handle_digest(&binding),
     &verifier, nonce.as_deref(), organization, return_to).await?;
   let mut response = private_response(Json(CraftAuthorization { authorization_url: url.to_string() }).into_response());
   set_cookie_header(&mut response, &craft::cookie(provider.cookie(), &binding, FLOW_SECONDS));
@@ -253,7 +252,7 @@ async fn finish_provider_proof(state: &AppState, headers: &HeaderMap, input: Cra
   let client = client(state)?;
   let binding = required_cookie(headers, provider.cookie())?;
   let oauth_state = input.state.filter(|value| craft::is_handle(value)).ok_or_else(invalid_proof)?;
-  let flow = queries::consume_provider_flow(&state.pool, provider.name(), &craft::digest(&oauth_state), &craft::digest(binding))
+  let flow = queries::consume_provider_flow(&state.pool, provider.name(), &client.handle_digest(&oauth_state), &client.handle_digest(binding))
     .await?.ok_or_else(invalid_proof)?;
   let code = input.code.filter(|value| !value.is_empty() && value.len() <= 2048).ok_or_else(invalid_proof)?;
   if input.error.is_some() {
@@ -322,14 +321,14 @@ async fn finish_callback(
   }
   let flow = queries::consume_browser_flow(
     &state.pool,
-    &craft::digest(&oauth_state),
-    &craft::digest(binding),
+    &client.handle_digest(&oauth_state),
+    &client.handle_digest(binding),
   )
   .await?
   .ok_or_else(craft::invalid_session)?;
   let result = client.finish(&oauth_state, &code, binding).await?;
   if let Some(proof) = flow.proof {
-    queries::save_confirmation(&state.pool, &craft::digest(&result.sign_in), &proof).await?;
+    queries::save_confirmation(&state.pool, &client.handle_digest(&result.sign_in), &proof).await?;
     let mut response = login_redirect(client, "confirm", flow.return_to.as_deref(), None)?;
     set_cookie_header(
       &mut response,
@@ -341,10 +340,10 @@ async fn finish_callback(
     let Some(identity) = result.provisioning else {
       return login_redirect(client, "needs-link", flow.return_to.as_deref(), None);
     };
-    queries::save_provision_attempt(&state.pool, &craft::digest(&result.sign_in), &identity.principal_id,
+    queries::save_provision_attempt(&state.pool, &client.handle_digest(&result.sign_in), &identity.principal_id,
       identity.verified_email.as_deref(), flow.invitation_code.as_deref(), flow.return_to.as_deref()).await?;
     let action = if flow.invitation_code.is_some() { "join" } else { "create" };
-    let attempt = craft::pkce_challenge(&result.sign_in);
+    let attempt = client.provision_attempt(&result.sign_in);
     let mut response = login_redirect(client, action, flow.return_to.as_deref(), Some(&attempt))?;
     set_cookie_header(&mut response, &craft::cookie(PROVISION_COOKIE, &result.sign_in, FLOW_SECONDS));
     return Ok(response);
@@ -392,14 +391,14 @@ pub async fn craft_provision(
     return Err(ApiError::BadRequest("confirm creating a TokenCraft profile to continue".into()));
   }
   let sign_in = required_cookie(&headers, PROVISION_COOKIE)?;
-  if input.attempt != craft::pkce_challenge(sign_in) {
+  if !client.verify_provision_attempt(sign_in, &input.attempt) {
     return Err(craft::invalid_session());
   }
   let mut tx = state.pool.begin().await?;
   if !queries::on_writer(&mut *tx).await? {
     return Err(craft::unavailable());
   }
-  let attempt = queries::provision_attempt(&mut *tx, &craft::digest(sign_in))
+  let attempt = queries::provision_attempt(&mut *tx, &client.handle_digest(sign_in))
     .await?.ok_or_else(craft::invalid_session)?;
   queries::lock_provisioning(&mut *tx, &attempt.principal_id).await?;
   if let Some(operation) = queries::pending_provision_cancellation(&mut *tx, &attempt.principal_id).await? {
@@ -523,7 +522,7 @@ pub async fn craft_confirm(
     ));
   }
   let sign_in = required_cookie(&headers, CONFIRM_COOKIE)?;
-  let digest = craft::digest(sign_in);
+  let digest = client.handle_digest(sign_in);
   let proof = queries::confirmation(&state.pool, &digest)
     .await?
     .ok_or_else(craft::invalid_session)?;
@@ -591,7 +590,7 @@ async fn finish_session(
     .await?;
     queries::attach_session(
       &mut *tx,
-      &craft::digest(&issued.session),
+      &client.handle_digest(&issued.session),
       &session.id,
       user.session_version,
       issued.expires_at,

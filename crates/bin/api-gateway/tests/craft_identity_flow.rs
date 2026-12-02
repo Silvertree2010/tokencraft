@@ -13,6 +13,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{routing::{get as route_get, post as route_post}, Json, Router};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
+use ring::hmac;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;
@@ -30,6 +31,7 @@ const GOOGLE_BROWSER: &str = "__Host-tokencraft-google-proof";
 const CONFIRM: &str = "__Host-tokencraft-shared-confirm";
 const PROVISION: &str = "__Host-tokencraft-shared-provision";
 const SESSION: &str = "__Host-tokencraft-shared";
+const SESSION_SECRET: &str = "fixture-tokencraft-session-key";
 const PASSWORD: &str = "synthetic password for ownership";
 
 fn handle(number: u8) -> String {
@@ -248,7 +250,7 @@ async fn provisions_the_invited_profile_once_and_recovers_a_lost_completion() {
   let (base, task) = listen(Router::new().route("/v1/products/tokencraft/*route", route_post(identity_endpoint))
     .with_state(fixture.clone())).await;
   let mut state = test_state(pool.clone());
-  state.craft_identity = Some(Arc::new(CraftIdentity::new(&base, ISSUER, handle(1), APP, true).unwrap()));
+  state.craft_identity = Some(Arc::new(CraftIdentity::new(&base, ISSUER, handle(1), APP, SESSION_SECRET, true).unwrap()));
   let app = api_gateway::build_router(state);
   let owner = app.clone().oneshot(post("/v1/auth/signup", json!({ "email": unique_email(), "password": PASSWORD }), None)).await.unwrap();
   let owner_cookie = session_cookie(&owner).unwrap();
@@ -304,7 +306,7 @@ async fn cancels_a_collision_without_linking_and_recovers_an_interrupted_cancell
   let (base, task) = listen(Router::new().route("/v1/products/tokencraft/*route", route_post(identity_endpoint))
     .with_state(fixture.clone())).await;
   let mut state = test_state(pool.clone());
-  state.craft_identity = Some(Arc::new(CraftIdentity::new(&base, ISSUER, handle(1), APP, true).unwrap()));
+  state.craft_identity = Some(Arc::new(CraftIdentity::new(&base, ISSUER, handle(1), APP, SESSION_SECRET, true).unwrap()));
   let app = api_gateway::build_router(state);
   let old = app.clone().oneshot(post("/v1/auth/signup", json!({ "email": email, "password": PASSWORD }), None)).await.unwrap();
   assert_eq!(old.status(), 201);
@@ -398,7 +400,7 @@ async fn connects_a_google_only_profile_with_a_recent_signed_browser_bound_ident
   state.google = Some(Arc::new(GoogleAuth::with_static_jwks(LEGACY_CLIENT_ID.into(), jwks)));
   let proof = GoogleProofAuth::with_token_endpoint(GoogleAuth::with_static_jwks(MIGRATION_CLIENT_ID.into(), jwks),
     "synthetic-google-client-secret".into(), format!("{google}/token")).unwrap();
-  state.craft_identity = Some(Arc::new(CraftIdentity::new(&bingo, ISSUER, handle(1), APP, true).unwrap().with_legacy_google(proof)));
+  state.craft_identity = Some(Arc::new(CraftIdentity::new(&bingo, ISSUER, handle(1), APP, SESSION_SECRET, true).unwrap().with_legacy_google(proof)));
   let app = api_gateway::build_router(state);
   let request = async |req| app.clone().oneshot(req).await.unwrap();
   assert_eq!(body_json(request(get("/v1/auth/craft", None)).await).await["legacy_google_proof"], true);
@@ -519,7 +521,7 @@ async fn connects_a_passwordless_github_account_only_with_current_provider_owner
     }))).await;
 
   let mut state = test_state(pool.clone());
-  state.craft_identity = Some(Arc::new(CraftIdentity::new(&bingo, ISSUER, handle(1), APP, true).unwrap()));
+  state.craft_identity = Some(Arc::new(CraftIdentity::new(&bingo, ISSUER, handle(1), APP, SESSION_SECRET, true).unwrap()));
   state.github = Some(Arc::new(GithubAuth::with_endpoints(
     "fixture-github-client".into(), "fixture-github-secret".into(), format!("{github}/login/oauth/access_token"), github,
   )));
@@ -564,8 +566,14 @@ async fn connects_a_passwordless_github_account_only_with_current_provider_owner
   assert_eq!(request(get(&wrong, Some(&binding))).await.headers()[header::LOCATION], "/login?craft=failed");
 
   let (binding, state) = begin_github().await;
-  sqlx::query("UPDATE craft_identity_github_proofs SET expires_at = now() WHERE state_digest = $1")
-    .bind(Sha256::digest(state.as_bytes()).as_slice()).execute(&pool).await.unwrap();
+  let root = hmac::Key::new(hmac::HMAC_SHA256, SESSION_SECRET.as_bytes());
+  let lookup = hmac::sign(&root, b"tokencraft/craft-identity/lookup/v1");
+  let key = hmac::Key::new(hmac::HMAC_SHA256, lookup.as_ref());
+  let digest = hmac::sign(&key, state.as_bytes());
+  let expired = sqlx::query(
+    "UPDATE craft_identity_provider_proofs SET expires_at = now() WHERE provider = 'github' AND state_digest = $1",
+  ).bind(digest.as_ref()).execute(&pool).await.unwrap();
+  assert_eq!(expired.rows_affected(), 1);
   let expired = format!("{GITHUB_CALLBACK}?state={state}&code=known-subject");
   assert_eq!(request(get(&expired, Some(&binding))).await.headers()[header::LOCATION], "/login?craft=failed");
 
@@ -630,6 +638,7 @@ async fn connects_the_proven_tokencraft_user_and_checks_their_existing_access() 
       ISSUER,
       handle(1),
       APP,
+      SESSION_SECRET,
       true,
     )
     .unwrap(),
