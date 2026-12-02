@@ -1,0 +1,29 @@
+name: Cloudflare production access check
+
+on:
+  push:
+    branches: [codex/cloudflare-production-preflight]
+    paths: [.github/workflows/cloudflare-production-preflight.yml]
+
+permissions: {}
+
+jobs:
+  worker-access:
+    if: github.repository == 'storytold/tokencraft'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check scoped token access to tokencraft-console
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo 'Missing CLOUDFLARE_API_TOKEN'; exit 1; }
+          url=https://api.cloudflare.com/client/v4/accounts/396ddf89dc0e00d773764ac6baa669bd/workers/scripts/tokencraft-console/deployments
+          status=$(curl -fsS --connect-timeout 10 --max-time 30 -o "$RUNNER_TEMP/worker-deployments.json" -w '%{http_code}' \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$url") || {
+              echo "Cloudflare returned HTTP $status for tokencraft-console deployment access"
+              exit 1
+            }
+          jq -e '.success == true and (.result | type == "array")' "$RUNNER_TEMP/worker-deployments.json" >/dev/null
+          echo "GitHub Actions authenticated to the production tokencraft-console Worker."
