@@ -4,6 +4,11 @@ import { gatewayRoutes } from "./production-routes.mjs";
 
 const [image, revision] = process.argv.slice(2);
 const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+const {
+  TOKENCRAFT_CRAFT_IDENTITY_VPC_SERVICE_ID: bingoService,
+  TOKENCRAFT_CRAFT_IDENTITY_ORIGIN: bingoOrigin,
+  TOKENCRAFT_CRAFT_IDENTITY_ISSUER: bingoIssuer,
+} = process.env;
 if (!/^[a-f0-9]{32}$/.test(accountId ?? "") ||
     !/^[a-f0-9]{40}$/.test(revision ?? "") ||
     !image?.startsWith(`registry.cloudflare.com/${accountId}/tokencraft-gateway@sha256:`) ||
@@ -18,6 +23,27 @@ if (release.source_revision !== revision || release.static_preview === true || r
   throw new Error("Build the same-origin hosted console from the gateway revision");
 }
 
+let identity = {};
+if (bingoService || bingoOrigin || bingoIssuer) {
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(bingoService ?? "")) {
+    throw new Error("Set TOKENCRAFT_CRAFT_IDENTITY_VPC_SERVICE_ID to the Bingo HTTPS VPC Service ID");
+  }
+  const privateUrl = new URL(bingoOrigin ?? "");
+  const issuer = new URL(bingoIssuer ?? "");
+  if (![privateUrl, issuer].every((url) =>
+    url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash
+  ) || privateUrl.pathname !== "/" || issuer.pathname.endsWith("/")) {
+    throw new Error("Set the Bingo private HTTPS origin and full public Keycloak realm issuer");
+  }
+  identity = {
+    vars: {
+      TOKENCRAFT_CRAFT_IDENTITY_ORIGIN: privateUrl.origin,
+      TOKENCRAFT_CRAFT_IDENTITY_ISSUER: issuer.href,
+    },
+    vpc_services: [{ binding: "TOKENCRAFT_CRAFT_IDENTITY_SERVICE", service_id: bingoService }],
+  };
+}
+
 console.log(JSON.stringify({
   name: "tokencraft-console",
   account_id: accountId,
@@ -26,7 +52,13 @@ console.log(JSON.stringify({
   compatibility_flags: ["enable_request_signal"],
   workers_dev: true,
   preview_urls: false,
-  vars: { CONSOLE_ORIGIN: "https://tokencraft-console.brandon-396.workers.dev", SOURCE_REVISION: revision },
+  vars: {
+    CONSOLE_ORIGIN: "https://tokencraft-console.brandon-396.workers.dev",
+    SOURCE_REVISION: revision,
+    ...identity.vars,
+  },
+  vpc_services: identity.vpc_services,
+  version_metadata: { binding: "WORKER_VERSION" },
   assets: {
     directory: fileURLToPath(assets),
     binding: "ASSETS",

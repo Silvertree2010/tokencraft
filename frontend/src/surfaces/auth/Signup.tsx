@@ -6,12 +6,13 @@ import { useAuth } from "@/lib/auth";
 import { gatewayEnabled } from "@/lib/gateway";
 import { defaultSignupDestination, isConnectDestination } from "@/lib/onboarding";
 import { safeRedirectPath } from "@/lib/redirect";
-import { ArtCraftSignIn, AuthCard, Divider, SsoRow } from "./AuthCard";
+import { ArtCraftSignIn, AuthCard, CraftSignInStatus, Divider, SsoRow, useCraftSignInOptions } from "./AuthCard";
 
 export default function Signup() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const { signup } = useAuth();
+  const { options, unavailable } = useCraftSignInOptions();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -35,6 +36,15 @@ export default function Signup() {
     }
   };
 
+  if (!options || !options.legacy_sign_in) {
+    return (
+      <AuthCard title="Create your TokenCraft profile" subtitle="Use your ArtCraft ID to get started." footer={null}>
+        {options ? <ArtCraftSignIn options={options} returnTo={destination} />
+          : <CraftSignInStatus unavailable={unavailable} />}
+      </AuthCard>
+    );
+  }
+
   return (
     <AuthCard
       title="Create your account"
@@ -48,7 +58,7 @@ export default function Signup() {
         </>
       }
     >
-      <ArtCraftSignIn />
+      <ArtCraftSignIn options={options} returnTo={destination} />
       <SsoRow
         onSignedIn={() => navigate(destination, { replace: true })}
         destination={destination}

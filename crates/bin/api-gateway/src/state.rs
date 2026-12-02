@@ -42,3 +42,9 @@ pub struct AppState {
   /// GitHub code exchanger. `None` when GITHUB_CLIENT_ID/SECRET are unset — same graceful-off.
   pub github: Option<Arc<crate::auth::github::GithubAuth>>,
 }
+
+impl AppState {
+  pub(crate) fn requires_craft_sign_in(&self) -> bool {
+    self.environment.is_hosted() && self.craft_identity.is_some()
+  }
+}

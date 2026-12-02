@@ -1,4 +1,4 @@
-import { DurableObject } from "cloudflare:workers";
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { gatewayRoutes } from "./production-routes.mjs";
 
 const gatewayPort = 4000;
@@ -11,8 +11,60 @@ function gatewayUnavailable() {
   );
 }
 
+const legacyProofSettings = [
+  "GITHUB_CLIENT_ID",
+  "GITHUB_CLIENT_SECRET",
+  "TOKENCRAFT_LEGACY_GOOGLE_CLIENT_ID",
+  "TOKENCRAFT_LEGACY_GOOGLE_CLIENT_SECRET",
+  "TOKENCRAFT_ARTCRAFT_PORTAL_URL",
+];
+
+export class BingoOutbound extends WorkerEntrypoint {
+  fetch(request) {
+    const target = new URL(this.env.TOKENCRAFT_CRAFT_IDENTITY_ORIGIN);
+    const requested = new URL(request.url);
+    if (request.method !== "POST" || requested.origin !== `https://${target.hostname}` ||
+        requested.search || !requested.pathname.startsWith("/v1/products/tokencraft/")) {
+      return new Response(null, { status: 403, headers: { "Cache-Control": "no-store" } });
+    }
+    target.pathname = requested.pathname;
+    return this.env.TOKENCRAFT_CRAFT_IDENTITY_SERVICE.fetch(target, {
+      method: "POST",
+      headers: {
+        Authorization: request.headers.get("Authorization") ?? "",
+        "Content-Type": "application/json",
+      },
+      body: request.body,
+      signal: request.signal,
+      redirect: "error",
+      cache: "no-store",
+    });
+  }
+}
+
 export class Gateway extends DurableObject {
   startup;
+  ready = false;
+
+  async configureIdentity(container) {
+    const {
+      TOKENCRAFT_CRAFT_IDENTITY_ORIGIN: origin, TOKENCRAFT_CRAFT_IDENTITY_ISSUER: issuer,
+      TOKENCRAFT_CRAFT_IDENTITY_SECRET: secret, TOKENCRAFT_CRAFT_IDENTITY_SERVICE: service,
+    } = this.env;
+    if (!origin && !issuer && !service) return {};
+    if (!origin || !issuer || !/^[A-Za-z0-9_-]{43}$/.test(secret ?? "") || !service) {
+      throw new Error("TokenCraft Bingo VPC binding and identity settings are incomplete");
+    }
+    const bingo = new URL(origin);
+    await container.interceptOutboundHttps(bingo.hostname, this.ctx.exports.BingoOutbound);
+    return {
+      TOKENCRAFT_CRAFT_IDENTITY_ORIGIN: `https://${bingo.hostname}`,
+      TOKENCRAFT_CRAFT_IDENTITY_ISSUER: issuer,
+      TOKENCRAFT_CRAFT_IDENTITY_SECRET: secret,
+      TOKENCRAFT_CRAFT_IDENTITY_CA_FILE: "/etc/cloudflare/certs/cloudflare-containers-ca.crt",
+      ...Object.fromEntries(legacyProofSettings.flatMap((name) => this.env[name] ? [[name, this.env[name]]] : [])),
+    };
+  }
 
   async start(container) {
     if (!container.running) {
@@ -20,6 +72,7 @@ export class Gateway extends DurableObject {
       if (!DATABASE_URL || !SESSION_SECRET || !TOKENCRAFT_DEMO_PAYLOAD_KEY) {
         throw new Error("TokenCraft gateway secrets are missing");
       }
+      const identity = await this.configureIdentity(container);
       container.start({
         image: container.images.gateway,
         instance: "basic",
@@ -35,6 +88,7 @@ export class Gateway extends DurableObject {
           DATABASE_URL,
           SESSION_SECRET,
           TOKENCRAFT_DEMO_PAYLOAD_KEY,
+          ...identity,
         },
         entrypoint: [
           "/bin/sh", "-ec",
@@ -62,10 +116,12 @@ export class Gateway extends DurableObject {
   async fetch(request) {
     try {
       const container = this.ctx.container;
-      if (!container.running || !this.startup) {
-        this.startup = this.start(container).catch((error) => {
+      if (!this.startup && (!container.running || !this.ready)) {
+        this.ready = false;
+        this.startup = this.start(container).then(() => {
+          this.ready = true;
+        }).finally(() => {
           this.startup = undefined;
-          throw error;
         });
       }
       await this.startup;
@@ -96,7 +152,7 @@ export default {
     headers.set("X-Forwarded-Proto", "https");
     headers.set("X-Forwarded-Host", url.host);
     const forwarded = new Request(request, { headers, redirect: "manual" });
-    return env.GATEWAY.getByName(`gateway-${env.SOURCE_REVISION}`, { locationHint: "enam" })
+    return env.GATEWAY.getByName(`gateway-${env.WORKER_VERSION.id}`, { locationHint: "enam" })
       .fetch(forwarded).catch(gatewayUnavailable);
   },
 };

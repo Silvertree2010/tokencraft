@@ -25,6 +25,7 @@ use crate::state::AppState;
 #[derive(Serialize, ToSchema)]
 pub struct CraftAvailability {
   pub enabled: bool,
+  pub legacy_sign_in: bool,
   pub enterprise_sso: bool,
   pub legacy_github_proof: bool,
   pub legacy_google_proof: bool,
@@ -32,15 +33,19 @@ pub struct CraftAvailability {
   pub legacy_artcraft_portal: Option<String>,
 }
 
-#[utoipa::path(get, path = "/v1/auth/craft", tag = "auth", responses((status = 200, body = CraftAvailability)))]
-pub async fn craft_available(State(state): State<AppState>) -> Response {
+#[utoipa::path(get, path = "/v1/auth/craft", tag = "auth", responses(
+  (status = 200, body = CraftAvailability),
+  (status = 503, description = "ArtCraft ID is temporarily unavailable")
+))]
+pub async fn craft_available(State(state): State<AppState>) -> ApiResult<Response> {
   let enterprise_sso = match state.craft_identity.as_ref() {
-    Some(client) => client.supports_enterprise_sso().await,
+    Some(client) => client.supports_enterprise_sso().await?,
     None => false,
   };
-  private_response(
+  Ok(private_response(
     Json(CraftAvailability {
       enabled: state.craft_identity.is_some(),
+      legacy_sign_in: !state.requires_craft_sign_in(),
       enterprise_sso,
       legacy_github_proof: state.craft_identity.is_some() && state.github.is_some(),
       legacy_google_proof: state.craft_identity.as_ref().is_some_and(|client| client.legacy_google.is_some()),
@@ -48,16 +53,25 @@ pub async fn craft_available(State(state): State<AppState>) -> Response {
         .and_then(|identity| identity.legacy_artcraft_portal.as_ref()).map(ToString::to_string),
     })
     .into_response(),
-  )
+  ))
 }
 
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CraftStart {
-  SignIn { invitation: Option<String>, organization: Option<String> },
-  Connect { email: String, password: String, organization: Option<String> },
-  ConnectGithub { organization: Option<String> },
-  ConnectGoogle { organization: Option<String> },
+  SignIn { invitation: Option<String>, organization: Option<String>, return_to: Option<String> },
+  Connect { email: String, password: String, organization: Option<String>, return_to: Option<String> },
+  ConnectGithub { organization: Option<String>, return_to: Option<String> },
+  ConnectGoogle { organization: Option<String>, return_to: Option<String> },
+}
+
+impl CraftStart {
+  fn return_to(&self) -> Option<&str> {
+    match self {
+      Self::SignIn { return_to, .. } | Self::Connect { return_to, .. } |
+        Self::ConnectGithub { return_to, .. } | Self::ConnectGoogle { return_to, .. } => return_to.as_deref(),
+    }
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -83,7 +97,8 @@ pub struct CraftAuthorization {
 }
 
 #[utoipa::path(post, path = "/v1/auth/craft/start", tag = "auth", request_body = CraftStart,
-  responses((status = 200, body = CraftAuthorization), (status = 401, description = "Invalid legacy proof"),
+  responses((status = 200, body = CraftAuthorization), (status = 400, description = "Invalid invitation or return path"),
+    (status = 401, description = "Invalid legacy proof"),
     (status = 403, description = "Invalid browser origin"), (status = 503, description = "Identity unavailable")))]
 pub async fn craft_start(
   State(state): State<AppState>,
@@ -92,15 +107,17 @@ pub async fn craft_start(
 ) -> ApiResult<Response> {
   let client = client(&state)?;
   client.require_origin(&headers)?;
+  let return_to = input.return_to().map(|path| return_path(client, path)).transpose()?;
+  let return_to = return_to.as_deref();
   if !queries::on_writer(&state.pool).await? {
     return Err(craft::unavailable());
   }
   let (proof, invitation_code, organization) = match input {
-    CraftStart::ConnectGithub { organization } =>
-      return start_provider_proof(&state, client, LegacyProvider::Github, organization.as_deref()).await,
-    CraftStart::ConnectGoogle { organization } =>
-      return start_provider_proof(&state, client, LegacyProvider::Google, organization.as_deref()).await,
-    CraftStart::SignIn { invitation, organization } => {
+    CraftStart::ConnectGithub { organization, .. } =>
+      return start_provider_proof(&state, client, LegacyProvider::Github, organization.as_deref(), return_to).await,
+    CraftStart::ConnectGoogle { organization, .. } =>
+      return start_provider_proof(&state, client, LegacyProvider::Google, organization.as_deref(), return_to).await,
+    CraftStart::SignIn { invitation, organization, .. } => {
       let code = match invitation {
         Some(credential) if !credential.is_empty() && credential.len() <= 255 => {
           Some(resolve_invitation(&state.pool, &credential).await?.code)
@@ -110,7 +127,7 @@ pub async fn craft_start(
       };
       (None, code, organization)
     }
-    CraftStart::Connect { email, password, organization } => {
+    CraftStart::Connect { email, password, organization, .. } => {
       let observed = users::find_user_by_email(&state.pool, &canonicalize(&email)).await?;
       let hash = observed
         .as_ref()
@@ -127,7 +144,7 @@ pub async fn craft_start(
     }
   };
   let (authorization_url, binding) = start_shared_flow(&state, client, proof.as_ref(),
-    invitation_code.as_deref(), organization.as_deref()).await?;
+    invitation_code.as_deref(), organization.as_deref(), return_to).await?;
   let mut response =
     private_response(Json(CraftAuthorization { authorization_url }).into_response());
   set_cookie_header(&mut response, &craft::cookie(BROWSER_COOKIE, &binding, FLOW_SECONDS));
@@ -144,6 +161,7 @@ async fn start_shared_flow(
   proof: Option<&queries::LocalProof>,
   invitation_code: Option<&str>,
   organization: Option<&str>,
+  return_to: Option<&str>,
 ) -> ApiResult<(String, String)> {
   let (authorization_url, oauth_state, binding) = client.start(proof.is_some(), organization).await?;
   queries::save_browser_flow(
@@ -152,6 +170,7 @@ async fn start_shared_flow(
     &craft::digest(&binding),
     proof,
     invitation_code,
+    return_to,
   )
   .await?;
   Ok((authorization_url, binding))
@@ -162,6 +181,7 @@ async fn start_provider_proof(
   client: &CraftIdentity,
   provider: LegacyProvider,
   organization: Option<&str>,
+  return_to: Option<&str>,
 ) -> ApiResult<Response> {
   if organization.is_some_and(|value| value.is_empty() || value.len() > 255) {
     return Err(ApiError::BadRequest("Use the domain your organization provided.".into()));
@@ -183,7 +203,7 @@ async fn start_provider_proof(
     }
   };
   queries::save_provider_flow(&state.pool, provider.name(), &craft::digest(&oauth_state), &craft::digest(&binding),
-    &verifier, nonce.as_deref(), organization).await?;
+    &verifier, nonce.as_deref(), organization, return_to).await?;
   let mut response = private_response(Json(CraftAuthorization { authorization_url: url.to_string() }).into_response());
   set_cookie_header(&mut response, &craft::cookie(provider.cookie(), &binding, FLOW_SECONDS));
   set_cookie_header(&mut response, &craft::cookie(other_cookie, "", 0));
@@ -251,13 +271,16 @@ async fn finish_provider_proof(state: &AppState, headers: &HeaderMap, input: Cra
       let nonce = flow.nonce.as_deref().ok_or_else(invalid_proof)?;
       match google.prove_subject(&code, &flow.verifier, &callback, nonce).await {
         Ok((subject, time)) => (subject, Some(time)),
-        Err(GoogleProofError::RecentSigninRequired) => return Ok(redirect("/login?craft=google-reauthenticate")),
+        Err(GoogleProofError::RecentSigninRequired) =>
+          return login_redirect(client, "google-reauthenticate", flow.return_to.as_deref(), None),
         Err(GoogleProofError::Invalid) => return Err(invalid_proof()),
       }
     }
   };
   let proof = queries::provider_proof(&state.pool, provider.name(), &subject, authenticated_at).await?.ok_or_else(invalid_proof)?;
-  let (authorization_url, binding) = start_shared_flow(state, client, Some(&proof), None, flow.organization.as_deref()).await?;
+  let (authorization_url, binding) = start_shared_flow(
+    state, client, Some(&proof), None, flow.organization.as_deref(), flow.return_to.as_deref(),
+  ).await?;
   let location = HeaderValue::try_from(authorization_url).map_err(|_| craft::unavailable())?;
   let mut response = private_response((StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response());
   set_cookie_header(&mut response, &craft::cookie(BROWSER_COOKIE, &binding, FLOW_SECONDS));
@@ -307,7 +330,7 @@ async fn finish_callback(
   let result = client.finish(&oauth_state, &code, binding).await?;
   if let Some(proof) = flow.proof {
     queries::save_confirmation(&state.pool, &craft::digest(&result.sign_in), &proof).await?;
-    let mut response = redirect("/login?craft=confirm");
+    let mut response = login_redirect(client, "confirm", flow.return_to.as_deref(), None)?;
     set_cookie_header(
       &mut response,
       &craft::cookie(CONFIRM_COOKIE, &result.sign_in, FLOW_SECONDS),
@@ -316,14 +339,13 @@ async fn finish_callback(
   }
   if !result.linked {
     let Some(identity) = result.provisioning else {
-      return Ok(redirect("/login?craft=needs-link"));
+      return login_redirect(client, "needs-link", flow.return_to.as_deref(), None);
     };
     queries::save_provision_attempt(&state.pool, &craft::digest(&result.sign_in), &identity.principal_id,
-      identity.verified_email.as_deref(), flow.invitation_code.as_deref()).await?;
+      identity.verified_email.as_deref(), flow.invitation_code.as_deref(), flow.return_to.as_deref()).await?;
     let action = if flow.invitation_code.is_some() { "join" } else { "create" };
     let attempt = craft::pkce_challenge(&result.sign_in);
-    let location = format!("/login?craft={action}&attempt={attempt}");
-    let mut response = private_response((StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response());
+    let mut response = login_redirect(client, action, flow.return_to.as_deref(), Some(&attempt))?;
     set_cookie_header(&mut response, &craft::cookie(PROVISION_COOKIE, &result.sign_in, FLOW_SECONDS));
     return Ok(response);
   }
@@ -332,7 +354,7 @@ async fn finish_callback(
     let join = join_location(client, &code)?;
     private_response((StatusCode::SEE_OTHER, [(header::LOCATION, join)]).into_response())
   } else {
-    redirect("/dashboard")
+    redirect(flow.return_to.as_deref().unwrap_or("/dashboard"))
   };
   Ok(signed_in(state, response, &cookie))
 }
@@ -432,7 +454,7 @@ pub async fn craft_provision(
   let redirect_to = match (attempt.invitation_code.as_deref(), redeemed_code.as_deref()) {
     (Some(requested), redeemed) if Some(requested) != redeemed => join_location(client, requested)?,
     (_, Some(_)) => "/dashboard/organization".into(),
-    _ => "/dashboard".into(),
+    _ => attempt.return_to.unwrap_or_else(|| "/dashboard".into()),
   };
   Ok(signed_in(
     &state,
@@ -619,11 +641,56 @@ fn signed_in(state: &AppState, mut response: Response, cookie: &str) -> Response
   response
 }
 
-fn redirect(path: &'static str) -> Response {
+fn return_path(client: &CraftIdentity, path: &str) -> ApiResult<String> {
+  let invalid = || ApiError::BadRequest("Choose a TokenCraft page to return to.".into());
+  if path.len() > 2048 || !path.starts_with('/') || path.starts_with("//")
+    || path.contains('\\') || path.chars().any(char::is_control)
+  {
+    return Err(invalid());
+  }
+  let origin = reqwest::Url::parse(&client.callback_uri("/")).map_err(|_| craft::unavailable())?;
+  let url = origin.join(path).map_err(|_| invalid())?;
+  if url.origin() != origin.origin() || url.path().starts_with("//") {
+    return Err(invalid());
+  }
+  let mut normalized = url.path().to_owned();
+  if let Some(query) = url.query() {
+    normalized.push('?');
+    normalized.push_str(query);
+  }
+  if let Some(fragment) = url.fragment() {
+    normalized.push('#');
+    normalized.push_str(fragment);
+  }
+  if normalized.len() > 2048 {
+    return Err(invalid());
+  }
+  Ok(normalized)
+}
+
+fn login_redirect(
+  client: &CraftIdentity, action: &str, return_to: Option<&str>, attempt: Option<&str>,
+) -> ApiResult<Response> {
+  let mut url = reqwest::Url::parse(&client.callback_uri("/login")).map_err(|_| craft::unavailable())?;
+  {
+    let mut query = url.query_pairs_mut();
+    query.append_pair("craft", action);
+    if let Some(attempt) = attempt {
+      query.append_pair("attempt", attempt);
+    }
+    if let Some(path) = return_to {
+      query.append_pair("redirect_to", path);
+    }
+  }
+  Ok(redirect(&format!("/login?{}", url.query().ok_or_else(craft::unavailable)?)))
+}
+
+fn redirect(path: &str) -> Response {
   private_response(
     (
       StatusCode::SEE_OTHER,
-      [(header::LOCATION, HeaderValue::from_static(path))],
+      [(header::LOCATION, HeaderValue::from_str(path)
+        .unwrap_or_else(|_| HeaderValue::from_static("/login?craft=failed")))],
     )
       .into_response(),
   )

@@ -31,15 +31,32 @@ A single deployment can use direct ingress and omit the cell ID. Chat compute po
 
 ## Connect a staging TokenCraft account to Craft Identity
 
-1. Apply migrations `0150` through `0154` during a coordinated restart. Reapply [runtime grants](../deploy/postgres/grant-runtime.sql) and verify the gateway uses the TokenCraft writer. Route every console API and session callback through an upgraded gateway before permitting account links. Keep a login-capable rollback image that honors the local linked-account marker and passes readiness on the applied schema.
+1. Apply migrations `0150` through `0155` during a coordinated restart. Reapply [runtime grants](../deploy/postgres/grant-runtime.sql) and verify the gateway uses the TokenCraft writer. Route every console API and session callback through an upgraded gateway before permitting account links. Keep a login-capable rollback image that honors the local linked-account marker and passes readiness on the applied schema.
 2. Serve the console and `/v1/auth/craft/*` from the same public HTTPS origin, with `APP_BASE_URL` set to that exact origin. Register `<APP_BASE_URL>/v1/auth/craft/callback` in the staging Keycloak client and the `tokencraft` product configuration of the private Craft Identity API. Use a staging-only client and product secret.
 3. Set `TOKENCRAFT_CRAFT_IDENTITY_ORIGIN` to the private HTTPS API origin, `TOKENCRAFT_CRAFT_IDENTITY_ISSUER` to the public Keycloak issuer including the realm path, and `TOKENCRAFT_CRAFT_IDENTITY_SECRET` to the 32-byte base64url product secret. The gateway accepts the three settings together. Keep them out of the public console build, CDN logs, and request diagnostics. Use no-store handling for the `/v1/auth/craft/*` routes and omit callback query strings from ingress logs.
    If Bingo uses a private CA, mount its PEM bundle and set `TOKENCRAFT_CRAFT_IDENTITY_CA_FILE` to that path. The gateway uses that bundle for Bingo and checks the hostname in `TOKENCRAFT_CRAFT_IDENTITY_ORIGIN` against the certificate.
    Set `TOKENCRAFT_ARTCRAFT_PORTAL_URL` to the full ArtCraft migration page URL ending in `/auth/craft` to show **Use my existing ArtCraft sign-in**. Register this TokenCraft console's `/login` URL as the `tokencraft` destination on the portal. The gateway supplies only the configured ArtCraft portal URL with a fixed product identifier.
 4. Run [expired identity rows cleanup](../deploy/postgres/purge-craft-identity.sql) with database maintenance. Track the oldest expired row so you can increase cleanup frequency if the backlog grows. Keep the local linked-account marker on rollback or restore.
-5. Seed a synthetic TokenCraft user with an existing organization and password. Choose **Connect an existing TokenCraft account**, enter that password, reauthenticate in Craft Identity, and confirm the link. Verify the same user ID and organization through `/v1/auth/me` and `/v1/accounts`. Sign in again with **Continue with ArtCraft**. Revoke a session and verify the old cookie is rejected immediately. Check that an unlinked fixture can still sign in using the legacy route.
+5. Create a synthetic TokenCraft user with an existing organization and password before enabling Bingo on the staging gateway. Choose **Connect an existing TokenCraft account**, enter that password, reauthenticate in ArtCraft ID, and confirm the link. Verify the same user ID and organization through `/v1/auth/me` and `/v1/accounts`. From `/connect`, sign in again with **Continue with Craft** and verify the browser returns to `/connect`. Revoke a session and verify the old cookie is rejected immediately. Confirm direct password and legacy OAuth sign-in return HTTP 403 with hosted ArtCraft ID enabled.
 
 Configure the approved organization domains in Bingo to enable enterprise sign-in on TokenCraft's log-in, sign-up, and invitation screens. Test an existing TokenCraft user who selects an organization while connecting their profile. The gateway keeps that selection with the pending native proof and asks for a fresh ArtCraft ID sign-in with the configured tenant before confirmation.
+
+### Enable ArtCraft ID on Cloudflare
+
+Use the same hosted ArtCraft ID UI as Craft Hub. Give TokenCraft its own Bingo product credential, Keycloak client, and exact callback registration. For the production console, register `https://tokencraft-console.brandon-396.workers.dev/v1/auth/craft/callback` in the production realm and in Bingo's `tokencraft` product.
+
+After qualifying the login and provisioning flows on a separate staging Worker and writer, configure the matching production settings for the **Cloudflare production** workflow.
+
+| Setting | Where to configure it |
+| --- | --- |
+| `TOKENCRAFT_CRAFT_IDENTITY_VPC_SERVICE_ID` | GitHub Actions variable with the ID of the Cloudflare VPC Service for Bingo's private HTTPS API |
+| `TOKENCRAFT_CRAFT_IDENTITY_ORIGIN` | GitHub Actions variable with the private Bingo origin matching the VPC origin's TLS hostname |
+| `TOKENCRAFT_CRAFT_IDENTITY_ISSUER` | GitHub Actions variable with the public production Keycloak realm issuer |
+| `TOKENCRAFT_CRAFT_IDENTITY_SECRET` | Cloudflare Worker secret with the production `tokencraft` product credential |
+
+The Worker sends the Container's Bingo HTTPS requests through the VPC binding. The gateway trusts the Container's Cloudflare interception certificate only for that client. The VPC origin must have verified TLS. For legacy provider ownership checks, set the corresponding callback and Cloudflare Worker credentials described below. [Cloudflare Container outbound traffic](https://developers.cloudflare.com/containers/configuration/outbound-traffic/) · [Cloudflare Workers VPC](https://developers.cloudflare.com/workers-vpc/api/)
+
+Apply the schema and grants before deploying the identity-enabled image. Use a gateway build compatible with that schema for rollback. Publish the matching console and gateway together. The deployment checks `/v1/auth/craft` through the live Worker to verify the private Bingo connection. Once enabled, the hosted console uses Bingo for new sessions and offers legacy credentials through the existing-account connection flow. Existing TokenCraft sessions continue to work until they expire, are revoked, or their profile is linked.
 
 ### Connect an existing GitHub profile
 

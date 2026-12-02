@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Button, Card, Input } from "@/components/ui";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, type CraftSignInOptions } from "@/lib/api";
 import { GoogleSignInButton } from "@/components/GoogleSignInButton";
 import { githubSsoEnabled, startGithubSignIn } from "@/lib/github";
 import { googleSsoEnabled } from "@/lib/google";
@@ -14,75 +14,80 @@ export function AuthCard({ title, subtitle, children, footer }: { title: string;
         <p className="mt-1 text-sm text-muted">{subtitle}</p>
         <div className="mt-6 space-y-4">{children}</div>
       </Card>
-      <p className="mt-5 text-center text-sm text-muted">{footer}</p>
+      {footer && <p className="mt-5 text-center text-sm text-muted">{footer}</p>}
     </div>
   );
 }
 
-export function ArtCraftSignIn({ invitation }: { invitation?: string }) {
-  const [options, setOptions] = useState({ enabled: false, enterprise_sso: false });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+export function useCraftSignInOptions() {
+  const [options, setOptions] = useState<CraftSignInOptions>();
+  const [unavailable, setUnavailable] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     api.craftAvailability(controller.signal)
-      .then(({ enabled, enterprise_sso }) => setOptions({ enabled, enterprise_sso: enterprise_sso === true }))
-      .catch(() => {});
+      .then((value) => { if (!controller.signal.aborted) setOptions(value); })
+      .catch(() => { if (!controller.signal.aborted) setUnavailable(true); });
     return () => controller.abort();
   }, []);
+  return { options, unavailable };
+}
+
+export function CraftSignInStatus({ unavailable }: { unavailable: boolean }) {
+  return unavailable
+    ? <p role="alert" className="text-sm text-rose-500">Sign-in is currently unavailable. Try again shortly.</p>
+    : <p role="status" className="text-sm text-muted">Checking sign-in availability…</p>;
+}
+
+export function openCraftAuthorization(authorizationUrl: string) {
+  const destination = new URL(authorizationUrl);
+  if (destination.protocol !== "https:") throw new Error("The sign-in link was invalid.");
+  window.location.assign(destination);
+}
+
+export function ArtCraftSignIn({ options, invitation, returnTo, disabled }: {
+  options: CraftSignInOptions;
+  invitation?: string;
+  returnTo?: string;
+  disabled?: boolean;
+}) {
+  const [organization, setOrganization] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   if (!options.enabled) return null;
 
-  const start = async () => {
+  const start = async (domain?: string) => {
+    if (busy || disabled) return;
     setBusy(true);
     setError(null);
     try {
-      const result = await api.craftSignIn(invitation ? { invitation } : undefined);
-      window.location.assign(result.authorization_url);
+      const result = await api.craftSignIn({ invitation, organization: domain, return_to: returnTo });
+      openCraftAuthorization(result.authorization_url);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "ArtCraft ID is temporarily unavailable.");
       setBusy(false);
     }
   };
+
   return (
-    <div className="space-y-2">
-      <Button type="button" variant="outline" className="w-full" disabled={busy} onClick={() => void start()}>
-        Continue with ArtCraft ID
+    <div className="space-y-3">
+      <Button type="button" className="w-full" disabled={busy || disabled} onClick={() => void start()}>
+        {busy ? "Opening Craft sign-in…" : "Continue with Craft"}
       </Button>
+      {options.enterprise_sso && <form className="space-y-2" onSubmit={(event: FormEvent) => {
+        event.preventDefault();
+        if (organization.trim()) void start(organization.trim());
+      }}>
+        <label className="block space-y-1.5 text-sm font-medium">
+          <span>Organization domain</span>
+          <Input inputMode="url" autoCapitalize="none" maxLength={253} value={organization}
+            onChange={(event) => setOrganization(event.target.value)} required />
+        </label>
+        <Button type="submit" variant="outline" className="w-full" disabled={busy || disabled}>
+          Sign in with enterprise SSO
+        </Button>
+      </form>}
       {error && <p role="alert" className="text-sm text-rose-500">{error}</p>}
-      {options.enterprise_sso && <EnterpriseSignIn invitation={invitation} disabled={busy} />}
     </div>
-  );
-}
-
-export function EnterpriseSignIn({ invitation, disabled }: { invitation?: string; disabled?: boolean }) {
-  const [organization, setOrganization] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const start = async (event: FormEvent) => {
-    event.preventDefault();
-    if (busy || disabled || !organization.trim()) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const result = await api.craftSignIn({ invitation, organization });
-      window.location.assign(result.authorization_url);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Enterprise sign-in is temporarily unavailable.");
-      setBusy(false);
-    }
-  };
-
-  return (
-    <form className="space-y-2" onSubmit={start}>
-      <label className="block space-y-1.5 text-sm font-medium">
-        <span>Organization domain</span>
-        <Input inputMode="url" autoCapitalize="none" maxLength={253} value={organization}
-          onChange={(event) => setOrganization(event.target.value)} required />
-      </label>
-      <Button type="submit" variant="outline" className="w-full" disabled={busy || disabled}>Sign in with enterprise SSO</Button>
-      {error && <p role="alert" className="text-sm text-rose-500">{error}</p>}
-    </form>
   );
 }
 

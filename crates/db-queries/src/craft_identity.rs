@@ -141,15 +141,17 @@ pub async fn save_provider_flow<'e>(
   verifier: &str,
   nonce: Option<&str>,
   organization: Option<&str>,
+  return_to: Option<&str>,
 ) -> sqlx::Result<()> {
-  sqlx::query("INSERT INTO craft_identity_provider_proofs (state_digest, binding_digest, provider, verifier, nonce, organization, expires_at)
-    VALUES ($1, $2, $3, $4, $5, $6, now() + interval '5 minutes')")
+  sqlx::query("INSERT INTO craft_identity_provider_proofs (state_digest, binding_digest, provider, verifier, nonce, organization, return_to, expires_at)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, now() + interval '5 minutes')")
     .bind(state)
     .bind(binding)
     .bind(provider)
     .bind(verifier)
     .bind(nonce)
     .bind(organization)
+    .bind(return_to)
     .execute(exec)
     .await?;
   Ok(())
@@ -160,6 +162,7 @@ pub struct ProviderFlow {
   pub verifier: String,
   pub nonce: Option<String>,
   pub organization: Option<String>,
+  pub return_to: Option<String>,
 }
 
 pub async fn consume_provider_flow<'e>(
@@ -169,7 +172,8 @@ pub async fn consume_provider_flow<'e>(
   binding: &[u8],
 ) -> sqlx::Result<Option<ProviderFlow>> {
   sqlx::query_as("DELETE FROM craft_identity_provider_proofs
-    WHERE state_digest = $1 AND binding_digest = $2 AND provider = $3 AND expires_at > now() RETURNING verifier, nonce, organization")
+    WHERE state_digest = $1 AND binding_digest = $2 AND provider = $3 AND expires_at > now()
+    RETURNING verifier, nonce, organization, return_to")
     .bind(state)
     .bind(binding)
     .bind(provider)
@@ -183,11 +187,12 @@ pub async fn save_browser_flow<'e>(
   binding: &[u8],
   proof: Option<&LocalProof>,
   invitation_code: Option<&str>,
+  return_to: Option<&str>,
 ) -> sqlx::Result<()> {
   sqlx::query("INSERT INTO craft_identity_browser_flows
     (state_digest, binding_digest, local_user_id, local_session_version, local_password_version, local_authenticated_at,
-     local_sso_connection_id, invitation_code, expires_at)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + interval '5 minutes')")
+     local_sso_connection_id, invitation_code, return_to, expires_at)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + interval '5 minutes')")
     .bind(state)
     .bind(binding)
     .bind(proof.map(|proof| proof.local_user_id.as_str()))
@@ -196,6 +201,7 @@ pub async fn save_browser_flow<'e>(
     .bind(proof.map(|proof| proof.local_authenticated_at))
     .bind(proof.and_then(|proof| proof.local_sso_connection_id.as_deref()))
     .bind(invitation_code)
+    .bind(return_to)
     .execute(exec)
     .await?;
   Ok(())
@@ -204,6 +210,7 @@ pub async fn save_browser_flow<'e>(
 pub struct BrowserFlow {
   pub proof: Option<LocalProof>,
   pub invitation_code: Option<String>,
+  pub return_to: Option<String>,
 }
 
 pub async fn consume_browser_flow<'e>(
@@ -211,15 +218,16 @@ pub async fn consume_browser_flow<'e>(
   state: &[u8],
   binding: &[u8],
 ) -> sqlx::Result<Option<BrowserFlow>> {
-  let row = sqlx::query_as::<_, (Option<String>, Option<i32>, Option<i32>, Option<DateTime<Utc>>, Option<String>, Option<String>)>(
+  let row = sqlx::query_as::<_, (Option<String>, Option<i32>, Option<i32>, Option<DateTime<Utc>>, Option<String>, Option<String>, Option<String>)>(
     "DELETE FROM craft_identity_browser_flows WHERE state_digest = $1 AND binding_digest = $2 AND expires_at > now()
-     RETURNING local_user_id, local_session_version, local_password_version, local_authenticated_at, local_sso_connection_id, invitation_code",
+     RETURNING local_user_id, local_session_version, local_password_version, local_authenticated_at,
+       local_sso_connection_id, invitation_code, return_to",
   )
     .bind(state)
     .bind(binding)
     .fetch_optional(exec)
     .await?;
-  Ok(row.map(|(user, version, password, at, local_sso_connection_id, invitation_code)| {
+  Ok(row.map(|(user, version, password, at, local_sso_connection_id, invitation_code, return_to)| {
     let proof = user.zip(version).zip(at).map(
       |((local_user_id, local_session_version), local_authenticated_at)| {
         LocalProof {
@@ -231,7 +239,7 @@ pub async fn consume_browser_flow<'e>(
         }
       },
     );
-    BrowserFlow { proof, invitation_code }
+    BrowserFlow { proof, invitation_code, return_to }
   }))
 }
 
@@ -240,6 +248,7 @@ pub struct ProvisionAttempt {
   pub principal_id: String,
   pub verified_email: Option<String>,
   pub invitation_code: Option<String>,
+  pub return_to: Option<String>,
 }
 
 pub async fn save_provision_attempt<'e>(
@@ -248,10 +257,11 @@ pub async fn save_provision_attempt<'e>(
   principal: &str,
   verified_email: Option<&str>,
   invitation_code: Option<&str>,
+  return_to: Option<&str>,
 ) -> sqlx::Result<()> {
-  sqlx::query("INSERT INTO craft_identity_provision_attempts (sign_in_digest, principal_id, verified_email, invitation_code)
-    VALUES ($1, $2::text::uuid, $3, $4)")
-    .bind(digest).bind(principal).bind(verified_email).bind(invitation_code).execute(exec).await?;
+  sqlx::query("INSERT INTO craft_identity_provision_attempts (sign_in_digest, principal_id, verified_email, invitation_code, return_to)
+    VALUES ($1, $2::text::uuid, $3, $4, $5)")
+    .bind(digest).bind(principal).bind(verified_email).bind(invitation_code).bind(return_to).execute(exec).await?;
   Ok(())
 }
 
@@ -259,7 +269,7 @@ pub async fn provision_attempt<'e>(
   exec: impl PgExecutor<'e>,
   digest: &[u8],
 ) -> sqlx::Result<Option<ProvisionAttempt>> {
-  sqlx::query_as("SELECT principal_id::text AS principal_id, verified_email, invitation_code
+  sqlx::query_as("SELECT principal_id::text AS principal_id, verified_email, invitation_code, return_to
     FROM craft_identity_provision_attempts WHERE sign_in_digest = $1 AND expires_at > statement_timestamp()")
     .bind(digest).fetch_optional(exec).await
 }

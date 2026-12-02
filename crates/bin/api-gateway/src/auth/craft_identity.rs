@@ -258,13 +258,13 @@ impl CraftIdentity {
     serde_json::from_slice(&body).map_err(|_| unavailable())
   }
 
-  pub(crate) async fn supports_enterprise_sso(&self) -> bool {
+  pub(crate) async fn supports_enterprise_sso(&self) -> ApiResult<bool> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Options {
       enterprise_sso: bool,
     }
-    self.call::<Options>("browser/options", json!({})).await.is_ok_and(|options| options.enterprise_sso)
+    self.call::<Options>("browser/options", json!({})).await.map(|options| options.enterprise_sso)
   }
 
   pub(crate) async fn start(&self, reauthenticate: bool, organization: Option<&str>) -> ApiResult<(String, String, String)> {

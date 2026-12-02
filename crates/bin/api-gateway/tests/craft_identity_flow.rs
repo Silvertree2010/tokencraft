@@ -74,6 +74,7 @@ async fn identity_endpoint(
   let reply = match route.as_str() {
     "browser/options" => json!({ "enterpriseSso": true }),
     "browser/start" => {
+      assert!(input.get("return_to").is_none() && input.get("returnTo").is_none());
       let organization = input["organization"].as_str();
       if organization.is_some_and(|domain| domain != "design.example.test") {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "unknown_enterprise_organization" }))).into_response();
@@ -208,9 +209,14 @@ async fn listen(router: Router) -> (String, tokio::task::JoinHandle<()>) {
   (base, task)
 }
 
-async fn start_profile(app: &Router, invitation: Option<&str>, destination: &str) -> (String, String) {
+async fn start_profile(
+  app: &Router,
+  invitation: Option<&str>,
+  destination: &str,
+  return_to: Option<&str>,
+) -> (String, String) {
   let started = app.clone().oneshot(with_origin(post("/v1/auth/craft/start",
-    json!({ "action": "sign_in", "invitation": invitation }), None), APP)).await.unwrap();
+    json!({ "action": "sign_in", "invitation": invitation, "return_to": return_to }), None), APP)).await.unwrap();
   assert_eq!(started.status(), 200);
   let binding = get_cookie(&started, BROWSER);
   let data = body_json(started).await;
@@ -219,11 +225,13 @@ async fn start_profile(app: &Router, invitation: Option<&str>, destination: &str
   assert!(authorize.query_pairs().all(|(key, _)| key != "invitation"));
   let response = app.clone().oneshot(get(&format!("{CALLBACK}?code=synthetic-code&state={state}"), Some(&binding))).await.unwrap();
   let location = response.headers()[header::LOCATION].to_str().unwrap();
-  let attempt = location.strip_prefix(destination)
-    .unwrap_or_else(|| panic!("expected {destination}, got {location}"))
-    .strip_prefix("&attempt=").unwrap();
+  assert!(location.starts_with(destination), "expected {destination}, got {location}");
+  let callback = reqwest::Url::parse(&format!("{APP}{location}")).unwrap();
+  let params: HashMap<_, _> = callback.query_pairs().into_owned().collect();
+  assert_eq!(params.get("redirect_to").map(String::as_str), return_to);
+  let attempt = &params["attempt"];
   assert_eq!(attempt.len(), 43);
-  (get_cookie(&response, PROVISION), attempt.to_owned())
+  (get_cookie(&response, PROVISION), attempt.clone())
 }
 
 #[tokio::test]
@@ -251,7 +259,7 @@ async fn provisions_the_invited_profile_once_and_recovers_a_lost_completion() {
   assert_eq!(invited.status(), 200);
   let data = body_json(invited).await;
   let code = data["code"].as_str().unwrap();
-  let (cookie, attempt) = start_profile(&app, Some(code), "/login?craft=join").await;
+  let (cookie, attempt) = start_profile(&app, Some(code), "/login?craft=join", Some("/connect")).await;
   let provision = |origin, confirm| with_origin(post("/v1/auth/craft/provision",
     json!({ "confirmed": confirm, "attempt": attempt }), Some(&cookie)), origin);
   assert_eq!(app.clone().oneshot(provision("https://another.fixture.test", true)).await.unwrap().status(), 403);
@@ -267,7 +275,7 @@ async fn provisions_the_invited_profile_once_and_recovers_a_lost_completion() {
   assert_eq!(fixture.lock().unwrap().operation_count, 1);
 
   fixture.lock().unwrap().fail_complete = false;
-  let (next_cookie, attempt) = start_profile(&app, None, "/login?craft=create").await;
+  let (next_cookie, attempt) = start_profile(&app, None, "/login?craft=create", None).await;
   let recovered = app.clone().oneshot(with_origin(post("/v1/auth/craft/provision",
     json!({ "confirmed": true, "attempt": attempt }), Some(&next_cookie)), APP)).await.unwrap();
   assert_eq!(recovered.status(), 200);
@@ -301,7 +309,7 @@ async fn cancels_a_collision_without_linking_and_recovers_an_interrupted_cancell
   let old = app.clone().oneshot(post("/v1/auth/signup", json!({ "email": email, "password": PASSWORD }), None)).await.unwrap();
   assert_eq!(old.status(), 201);
   let old_id = body_json(old).await["user"]["id"].as_str().unwrap().to_owned();
-  let (cookie, attempt) = start_profile(&app, None, "/login?craft=create").await;
+  let (cookie, attempt) = start_profile(&app, None, "/login?craft=create", None).await;
   let provision = || with_origin(post("/v1/auth/craft/provision", json!({ "confirmed": true, "attempt": attempt }), Some(&cookie)), APP);
   assert_eq!(app.clone().oneshot(provision()).await.unwrap().status(), 503);
   assert!(db_queries::craft_identity::pending_provision_cancellation(&pool, principal).await.unwrap().is_some());
@@ -614,6 +622,8 @@ async fn connects_the_proven_tokencraft_user_and_checks_their_existing_access() 
     .with_state(fixture.clone());
   let (base, task) = listen(service).await;
   let mut state = test_state(pool.clone());
+  state.environment = config::Environment::Prod;
+  let legacy = api_gateway::build_router(state.clone());
   state.craft_identity = Some(Arc::new(
     CraftIdentity::new(
       &base,
@@ -628,12 +638,12 @@ async fn connects_the_proven_tokencraft_user_and_checks_their_existing_access() 
   let request = async |req| app.clone().oneshot(req).await.unwrap();
 
   let email = unique_email();
-  let signup = request(post(
+  let signup = legacy.oneshot(post(
     "/v1/auth/signup",
     json!({ "email": email, "password": PASSWORD }),
     None,
   ))
-  .await;
+  .await.unwrap();
   assert_eq!(signup.status(), StatusCode::CREATED);
   let old_cookie = session_cookie(&signup).unwrap();
   let signup = body_json(signup).await;
@@ -643,7 +653,24 @@ async fn connects_the_proven_tokencraft_user_and_checks_their_existing_access() 
   let old_accounts = body_json(accounts).await;
   assert_eq!(old_accounts["accounts"][0]["role"], "owner");
 
+  let options = body_json(request(get("/v1/auth/craft", None)).await).await;
+  assert_eq!(options["enabled"], true);
+  assert_eq!(options["legacy_sign_in"], false);
+  assert_eq!(options["enterprise_sso"], true);
+  assert_eq!(request(post("/v1/auth/login",
+    json!({ "email": email, "password": PASSWORD }), None)).await.status(), 403);
+  assert_eq!(request(post("/v1/auth/signup",
+    json!({ "email": unique_email(), "password": PASSWORD }), None)).await.status(), 403);
+  assert_eq!(request(post("/v1/auth/oauth/github/callback",
+    json!({ "code": "synthetic-code" }), None)).await.status(), 403);
+
   let start = |payload, origin| with_origin(post("/v1/auth/craft/start", payload, None), origin);
+  for invalid in ["//external.fixture.test", "/\\external.fixture.test",
+    "/..//external.fixture.test", "https://external.fixture.test"] {
+    assert_eq!(request(start(json!({ "action": "sign_in", "return_to": invalid }), APP)).await.status(), 400);
+  }
+  assert_eq!(fixture.lock().unwrap().started, 0);
+
   let connect = || json!({ "action": "connect", "email": email, "password": PASSWORD });
   assert_eq!(
     request(start(connect(), "https://other.fixture.test"))
@@ -740,6 +767,7 @@ async fn connects_the_proven_tokencraft_user_and_checks_their_existing_access() 
   assert_eq!(body_json(accounts).await, old_accounts);
 
   fixture.lock().unwrap().unavailable = true;
+  assert_eq!(request(get("/v1/auth/craft", None)).await.status(), 503);
   assert_eq!(
     request(get("/v1/auth/me", Some(&shared))).await.status(),
     503
@@ -757,7 +785,8 @@ async fn connects_the_proven_tokencraft_user_and_checks_their_existing_access() 
     401
   );
 
-  let returning = request(start(json!({ "action": "sign_in" }), APP)).await;
+  let deep_link = "/connect?source=setup#keys";
+  let returning = request(start(json!({ "action": "sign_in", "return_to": deep_link }), APP)).await;
   let binding = get_cookie(&returning, BROWSER);
   let state = handle(10 + fixture.lock().unwrap().started);
   let returning = request(get(
@@ -765,7 +794,7 @@ async fn connects_the_proven_tokencraft_user_and_checks_their_existing_access() 
     Some(&binding),
   ))
   .await;
-  assert_eq!(returning.headers()[header::LOCATION], "/dashboard");
+  assert_eq!(returning.headers()[header::LOCATION], deep_link);
   let shared = get_cookie(&returning, SESSION);
   assert_eq!(
     request(get("/v1/auth/me", Some(&shared))).await.status(),

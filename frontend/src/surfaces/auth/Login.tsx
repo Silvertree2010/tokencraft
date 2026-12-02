@@ -1,11 +1,11 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Button, Input } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { isConnectDestination } from "@/lib/onboarding";
 import { safeRedirectPath } from "@/lib/redirect";
-import { AuthCard, Divider, EnterpriseSignIn, SsoRow } from "./AuthCard";
+import { ArtCraftSignIn, AuthCard, CraftSignInStatus, Divider, openCraftAuthorization, SsoRow, useCraftSignInOptions } from "./AuthCard";
 
 export default function Login() {
   const navigate = useNavigate();
@@ -17,25 +17,16 @@ export default function Login() {
   const [organization, setOrganization] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [craft, setCraft] = useState<{
-    enabled: boolean; enterprise_sso?: boolean; legacy_github_proof?: boolean; legacy_google_proof?: boolean; legacy_artcraft_portal?: string;
-  }>({ enabled: false });
-  const craftEnabled = craft.enabled;
+  const { options: craft, unavailable } = useCraftSignInOptions();
   const craftResult = params.get("craft");
   const provisionAttempt = params.get("attempt");
   const [connecting, setConnecting] = useState(craftResult === "needs-link" || craftResult === "google-reauthenticate");
-
-  useEffect(() => {
-    const controller = new AbortController();
-    api.craftAvailability(controller.signal).then(setCraft).catch(() => {});
-    return () => controller.abort();
-  }, []);
 
   // Post-login destination: a safe same-origin ?redirect_to, else where RequireAuth
   // bounced them from, else the dashboard.
   const from =
     safeRedirectPath(params.get("redirect_to")) ??
-    (location.state as { from?: string } | null)?.from ??
+    safeRedirectPath((location.state as { from?: string } | null)?.from) ??
     "/dashboard";
 
   const submit = async (e: FormEvent) => {
@@ -43,11 +34,14 @@ export default function Login() {
     setBusy(true);
     setError(null);
     try {
-      if (connecting && craftEnabled) {
-        const result = await api.craftSignIn({ email, password, organization: organization.trim() || undefined });
-        window.location.assign(result.authorization_url);
+      if (connecting && craft?.enabled) {
+        const result = await api.craftSignIn({
+          email, password, organization: organization.trim() || undefined, return_to: from,
+        });
+        openCraftAuthorization(result.authorization_url);
         return;
       }
+      if (!craft?.legacy_sign_in) return;
       await login(email, password);
       navigate(from, { replace: true });
     } catch (err) {
@@ -57,14 +51,12 @@ export default function Login() {
     }
   };
 
-  const startCraft = async (provider?: "google" | "github") => {
+  const startCraft = async (provider: "google" | "github") => {
     setBusy(true);
     setError(null);
     try {
-      const result = provider
-        ? await api.craftSignInWithProvider(provider, organization.trim() || undefined)
-        : await api.craftSignIn();
-      window.location.assign(result.authorization_url);
+      const result = await api.craftSignInWithProvider(provider, organization.trim() || undefined, from);
+      openCraftAuthorization(result.authorization_url);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Craft sign-in is temporarily unavailable.");
       setBusy(false);
@@ -76,7 +68,7 @@ export default function Login() {
     setError(null);
     try {
       await api.confirmCraftLink();
-      window.location.replace("/dashboard");
+      window.location.replace(from);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "The accounts could not be connected. Try again.");
       setBusy(false);
@@ -108,11 +100,11 @@ export default function Login() {
           <Button type="button" className="w-full" disabled={busy} onClick={() => void createProfile()}>
             {busy ? "Creating…" : invited ? "Create profile and join" : "Create TokenCraft profile"}
           </Button>
-          <Button type="button" variant="outline" className="w-full" disabled={busy || !craftEnabled}
+          <Button type="button" variant="outline" className="w-full" disabled={busy || !craft?.enabled}
             onClick={() => { setError(null); setConnecting(true); }}>
             Connect an existing TokenCraft account
           </Button>
-          <Link to="/login" reloadDocument className="block text-center text-sm text-muted hover:text-fg">Cancel</Link>
+          <Link to={`/login?${new URLSearchParams({ redirect_to: from })}`} reloadDocument className="block text-center text-sm text-muted hover:text-fg">Cancel</Link>
         </div>
       </AuthCard>
     );
@@ -127,7 +119,7 @@ export default function Login() {
           <Button type="button" className="w-full" disabled={busy} onClick={() => void confirm()}>
             {busy ? "Connecting…" : "Confirm account connection"}
           </Button>
-          <Link to="/login" reloadDocument className="block text-center text-sm text-muted hover:text-fg">Cancel</Link>
+          <Link to={`/login?${new URLSearchParams({ redirect_to: from })}`} reloadDocument className="block text-center text-sm text-muted hover:text-fg">Cancel</Link>
         </div>
       </AuthCard>
     );
@@ -135,21 +127,22 @@ export default function Login() {
 
   return (
     <AuthCard
-      title="Welcome back"
-      subtitle={isConnectDestination(from) ? "Sign in to get your API key." : "Sign in to your TokenCraft account."}
-      footer={
+      title={connecting && craft?.enabled ? "Connect your TokenCraft account" : "Sign in to TokenCraft"}
+      subtitle={craft?.enabled && !connecting ? "Use your ArtCraft ID to sign in."
+        : isConnectDestination(from) ? "Sign in to get your API key." : "Sign in to your TokenCraft account."}
+      footer={craft?.legacy_sign_in && !connecting ? (
         <>
           New here?{" "}
           <Link to={`/signup${location.search}`} className="font-medium text-brand hover:underline">
             Create an account
           </Link>
         </>
-      }
+      ) : null}
     >
-      {craftEnabled && (
+      {!craft && <CraftSignInStatus unavailable={unavailable} />}
+      {craft?.enabled && (
         <div className="space-y-3">
-          {!connecting && <Button type="button" className="w-full" disabled={busy} onClick={() => void startCraft()}>Continue with ArtCraft</Button>}
-          {!connecting && craft.enterprise_sso && <EnterpriseSignIn disabled={busy} />}
+          {!connecting && <ArtCraftSignIn options={craft} returnTo={from} disabled={busy} />}
           {!connecting && craft.legacy_artcraft_portal && (
             <a href={craft.legacy_artcraft_portal} className="block text-center text-sm font-medium text-brand hover:underline">Use my existing ArtCraft sign-in</a>
           )}
@@ -176,9 +169,11 @@ export default function Login() {
       )}
       {craftResult === "failed" && <p role="alert" className="text-sm text-rose-500">Craft sign-in didn’t finish. Try again.</p>}
       {craftResult === "google-reauthenticate" && <p role="alert" className="text-sm text-rose-500">Sign in to Google again in this browser, then retry the connection.</p>}
-      {!connecting && <SsoRow onSignedIn={() => navigate(from, { replace: true })} destination={from} />}
-      <Divider />
-      <form className="space-y-4" onSubmit={submit}>
+      {craft?.legacy_sign_in && !connecting && <>
+        <SsoRow onSignedIn={() => navigate(from, { replace: true })} destination={from} />
+        <Divider />
+      </>}
+      {(craft?.legacy_sign_in || (craft?.enabled && connecting)) && <form className="space-y-4" onSubmit={submit}>
         <label className="block space-y-1.5 text-sm font-medium">
           <span>Email</span>
           <Input
@@ -212,7 +207,7 @@ export default function Login() {
         <Button type="submit" className="w-full" disabled={busy}>
           {busy ? "Signing in…" : connecting ? "Continue to Craft sign-in" : "Sign in"}
         </Button>
-      </form>
+      </form>}
     </AuthCard>
   );
 }

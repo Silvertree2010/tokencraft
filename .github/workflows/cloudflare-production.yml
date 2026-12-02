@@ -41,6 +41,9 @@ jobs:
           VITE_API_BASE_URL: ""
           VITE_TOKENCRAFT_STATIC_PREVIEW: "false"
           GATEWAY_IMAGE: ${{ inputs.gateway_image }}
+          TOKENCRAFT_CRAFT_IDENTITY_VPC_SERVICE_ID: ${{ vars.TOKENCRAFT_CRAFT_IDENTITY_VPC_SERVICE_ID }}
+          TOKENCRAFT_CRAFT_IDENTITY_ORIGIN: ${{ vars.TOKENCRAFT_CRAFT_IDENTITY_ORIGIN }}
+          TOKENCRAFT_CRAFT_IDENTITY_ISSUER: ${{ vars.TOKENCRAFT_CRAFT_IDENTITY_ISSUER }}
         run: |
           npm --prefix frontend ci --ignore-scripts
           npm --prefix frontend run build
@@ -50,6 +53,7 @@ jobs:
       - name: Publish and verify the production release
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TOKENCRAFT_CRAFT_IDENTITY_VPC_SERVICE_ID: ${{ vars.TOKENCRAFT_CRAFT_IDENTITY_VPC_SERVICE_ID }}
         shell: bash
         run: |
           set -euo pipefail
@@ -66,6 +70,10 @@ jobs:
                 "$GITHUB_SHA" frontend/dist/release.json
               curl -fsS --max-time 15 "$PRODUCTION_ORIGIN/v1/catalog/offers" |
                 jq -e '.offers == []' >/dev/null
+              bingo_enabled=false
+              if [[ -n "$TOKENCRAFT_CRAFT_IDENTITY_VPC_SERVICE_ID" ]]; then bingo_enabled=true; fi
+              curl -fsS --max-time 15 "$PRODUCTION_ORIGIN/v1/auth/craft" |
+                jq -e --argjson bingo "$bingo_enabled" '.enabled == $bingo and .legacy_sign_in == ($bingo | not)' >/dev/null
               exit 0
             fi
             sleep 5
