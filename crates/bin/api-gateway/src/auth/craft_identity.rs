@@ -288,8 +288,7 @@ impl CraftIdentity {
     };
     let state = values("state");
     if url.origin() != self.issuer.origin()
-      || !url.username().is_empty()
-      || url.password().is_some()
+      || url.authority().contains('@')
       || url.fragment().is_some()
       || url.path() != format!("{}/protocol/openid-connect/auth", self.issuer.path())
       || values("redirect_uri") != [callback.as_str()]
@@ -409,8 +408,7 @@ fn trusted_url(input: &str, local: bool) -> anyhow::Result<Url> {
       && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")));
   anyhow::ensure!(
     secure
-      && url.username().is_empty()
-      && url.password().is_none()
+      && !url.authority().contains('@')
       && url.query().is_none()
       && url.fragment().is_none(),
     "Craft Identity URLs require HTTPS and must omit credentials, queries, and fragments"
@@ -418,6 +416,7 @@ fn trusted_url(input: &str, local: bool) -> anyhow::Result<Url> {
   Ok(url)
 }
 
+// The lookup key is derived from a 32-byte random OAuth or session handle.
 pub(crate) fn digest(handle: &str) -> [u8; 32] {
   Sha256::digest(handle.as_bytes()).into()
 }
@@ -458,7 +457,14 @@ pub(crate) fn invalid_session() -> ApiError {
 
 #[cfg(test)]
 mod tests {
-  use super::{new_handle, CraftIdentity};
+  use super::{new_handle, trusted_url, CraftIdentity};
+
+  #[test]
+  fn rejects_userinfo_in_configured_identity_urls() {
+    assert!(trusted_url("https://bingo.fixture.test:8443", false).is_ok());
+    assert!(trusted_url("https://fixture@bingo.fixture.test:8443", false).is_err());
+    assert!(trusted_url("https://:fixture@bingo.fixture.test:8443", false).is_err());
+  }
 
   #[test]
   fn rejects_missing_certificates_and_plaintext_origins_when_a_private_ca_is_configured() {

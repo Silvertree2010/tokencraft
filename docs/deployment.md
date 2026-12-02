@@ -45,16 +45,17 @@ Configure the approved organization domains in Bingo to enable enterprise sign-i
 
 Use the same hosted ArtCraft ID UI as Craft Hub. Give TokenCraft its own Bingo product credential, Keycloak client, and exact callback registration. For the production console, register `https://tokencraft-console.brandon-396.workers.dev/v1/auth/craft/callback` in the production realm and in Bingo's `tokencraft` product.
 
-After qualifying the login and provisioning flows on a separate staging Worker and writer, configure the matching production settings for the **Cloudflare production** workflow.
+After qualifying login and provisioning on a separate staging Worker and writer, configure the production settings for the **Cloudflare production** workflow. The workflow enables shared sign-in only when `TOKENCRAFT_CRAFT_IDENTITY_ENABLED` is `true`. Keep it enabled on releases after cutover so linked users can continue to sign in. Before the production cutover, it checks that the private service settings and the Worker secret are present.
 
 | Setting | Where to configure it |
 | --- | --- |
+| `TOKENCRAFT_CRAFT_IDENTITY_ENABLED` | GitHub Actions variable set to `true` when the production client, secret, writer, and rollback image are ready |
 | `TOKENCRAFT_CRAFT_IDENTITY_VPC_SERVICE_ID` | GitHub Actions variable with the ID of the Cloudflare VPC Service for Bingo's private HTTPS API |
-| `TOKENCRAFT_CRAFT_IDENTITY_ORIGIN` | GitHub Actions variable with the private Bingo origin matching the VPC origin's TLS hostname |
-| `TOKENCRAFT_CRAFT_IDENTITY_ISSUER` | GitHub Actions variable with the public production Keycloak realm issuer |
+| `TOKENCRAFT_CRAFT_IDENTITY_ORIGIN` | GitHub Actions variable with `https://bingo.bingo.svc.cluster.local:8443` |
+| `TOKENCRAFT_CRAFT_IDENTITY_ISSUER` | GitHub Actions variable with `https://auth.craft.ing/realms/artcraft` |
 | `TOKENCRAFT_CRAFT_IDENTITY_SECRET` | Cloudflare Worker secret with the production `tokencraft` product credential |
 
-The Worker sends the Container's Bingo HTTPS requests through the VPC binding. The gateway trusts the Container's Cloudflare interception certificate only for that client. The VPC origin must have verified TLS. For legacy provider ownership checks, set the corresponding callback and Cloudflare Worker credentials described below. [Cloudflare Container outbound traffic](https://developers.cloudflare.com/containers/configuration/outbound-traffic/) · [Cloudflare Workers VPC](https://developers.cloudflare.com/workers-vpc/api/)
+The Worker sends the Container's Bingo HTTPS requests through the VPC binding. The gateway trusts the Container's Cloudflare interception certificate only for that client. The VPC origin must have verified TLS. The Cloudflare deployment token needs **Connectivity Directory Bind** for the existing Bingo service. For legacy provider ownership checks, set the corresponding callback and Cloudflare Worker credentials described below. [Cloudflare Container outbound traffic](https://developers.cloudflare.com/containers/configuration/outbound-traffic/) · [Cloudflare Workers VPC](https://developers.cloudflare.com/workers-vpc/api/)
 
 Apply the schema and grants before deploying the identity-enabled image. Use a gateway build compatible with that schema for rollback. Publish the matching console and gateway together. The deployment checks `/v1/auth/craft` through the live Worker to verify the private Bingo connection. Once enabled, the hosted console uses Bingo for new sessions and offers legacy credentials through the existing-account connection flow. Existing TokenCraft sessions continue to work until they expire, are revoked, or their profile is linked.
 
