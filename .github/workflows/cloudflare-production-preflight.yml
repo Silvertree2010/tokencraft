@@ -27,3 +27,8 @@ jobs:
             }
           jq -e '.success == true and (.result.deployments | type == "array")' "$RUNNER_TEMP/worker-deployments.json" >/dev/null
           echo "GitHub Actions authenticated to the production tokencraft-console Worker."
+          url=https://api.cloudflare.com/client/v4/accounts/396ddf89dc0e00d773764ac6baa669bd/containers/applications
+          status=$(curl -sS --connect-timeout 10 --max-time 30 -o /dev/null -w '%{http_code}' \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$url")
+          echo "Account-level Containers API returned HTTP $status for the Worker-scoped token."
+          test "$status" = "200"
