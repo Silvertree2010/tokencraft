@@ -121,8 +121,8 @@ function SignedOutJoin({ invite, orgName, credential }: JoinProps) {
     const connect = `/login?${new URLSearchParams({ craft: "needs-link", redirect_to: joinPage })}`;
     return (
       <AuthCard title={`Join ${orgName}`} subtitle={`Use your ArtCraft ID to join as ${invite.role}.`} footer={null}>
-        {options ? <ArtCraftSignIn options={options} invitation={credential} returnTo={joinPage} />
-          : <CraftSignInStatus unavailable={unavailable} />}
+        {options?.enabled ? <ArtCraftSignIn options={options} invitation={credential} returnTo={joinPage} />
+          : <CraftSignInStatus unavailable={unavailable || options !== undefined} />}
         {options?.enabled && invite.invitee_user_exists && <Link to={connect} className="block text-center text-sm text-brand hover:underline">
           Connect an existing TokenCraft account
         </Link>}

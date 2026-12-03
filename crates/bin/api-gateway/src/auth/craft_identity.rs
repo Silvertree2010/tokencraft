@@ -60,6 +60,8 @@ pub(crate) struct BrowserFinish {
 pub(crate) struct ProvisioningIdentity {
   pub principal_id: String,
   pub verified_email: Option<String>,
+  pub keycloak_subject: String,
+  pub authenticated_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Deserialize)]
@@ -329,6 +331,17 @@ impl CraftIdentity {
       state[0].to_string(),
       result.browser_binding,
     ))
+  }
+
+  pub(crate) fn sign_in_methods_url(&self) -> String {
+    format!("{}/account/account-security/linked-accounts", self.issuer.as_str())
+  }
+
+  pub(crate) fn legacy_artcraft_subject(&self, subject: &str) -> ApiResult<String> {
+    if subject.is_empty() || subject.len() > 255 || !subject.bytes().all(|byte| byte.is_ascii_graphic()) {
+      return Err(unavailable());
+    }
+    Ok(format!("{}#{subject}", self.issuer))
   }
 
   pub(crate) async fn finish(

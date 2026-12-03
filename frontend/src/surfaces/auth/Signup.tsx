@@ -39,8 +39,8 @@ export default function Signup() {
   if (!options || !options.legacy_sign_in) {
     return (
       <AuthCard title="Create your TokenCraft profile" subtitle="Use your ArtCraft ID to get started." footer={null}>
-        {options ? <ArtCraftSignIn options={options} returnTo={destination} />
-          : <CraftSignInStatus unavailable={unavailable} />}
+        {options?.enabled ? <ArtCraftSignIn options={options} returnTo={destination} />
+          : <CraftSignInStatus unavailable={unavailable || options !== undefined} />}
       </AuthCard>
     );
   }

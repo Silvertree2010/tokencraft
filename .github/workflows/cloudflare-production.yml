@@ -42,15 +42,14 @@ jobs:
           VITE_API_BASE_URL: ""
           VITE_TOKENCRAFT_STATIC_PREVIEW: "false"
           GATEWAY_IMAGE: ${{ inputs.gateway_image }}
-          TOKENCRAFT_CRAFT_IDENTITY_VPC_SERVICE_ID: ${{ vars.TOKENCRAFT_CRAFT_IDENTITY_ENABLED == 'true' && vars.TOKENCRAFT_CRAFT_IDENTITY_VPC_SERVICE_ID || '' }}
-          TOKENCRAFT_CRAFT_IDENTITY_ORIGIN: ${{ vars.TOKENCRAFT_CRAFT_IDENTITY_ENABLED == 'true' && vars.TOKENCRAFT_CRAFT_IDENTITY_ORIGIN || '' }}
-          TOKENCRAFT_CRAFT_IDENTITY_ISSUER: ${{ vars.TOKENCRAFT_CRAFT_IDENTITY_ENABLED == 'true' && vars.TOKENCRAFT_CRAFT_IDENTITY_ISSUER || '' }}
+          TOKENCRAFT_CRAFT_IDENTITY_VPC_SERVICE_ID: ${{ vars.TOKENCRAFT_CRAFT_IDENTITY_VPC_SERVICE_ID }}
+          TOKENCRAFT_CRAFT_IDENTITY_ORIGIN: ${{ vars.TOKENCRAFT_CRAFT_IDENTITY_ORIGIN }}
+          TOKENCRAFT_CRAFT_IDENTITY_ISSUER: ${{ vars.TOKENCRAFT_CRAFT_IDENTITY_ISSUER }}
         run: |
-          if [ "$BINGO_ENABLED" = true ]; then
-            test -n "$TOKENCRAFT_CRAFT_IDENTITY_VPC_SERVICE_ID"
-            test -n "$TOKENCRAFT_CRAFT_IDENTITY_ORIGIN"
-            test -n "$TOKENCRAFT_CRAFT_IDENTITY_ISSUER"
-          fi
+          test "$BINGO_ENABLED" = true
+          test -n "$TOKENCRAFT_CRAFT_IDENTITY_VPC_SERVICE_ID"
+          test -n "$TOKENCRAFT_CRAFT_IDENTITY_ORIGIN"
+          test -n "$TOKENCRAFT_CRAFT_IDENTITY_ISSUER"
           npm --prefix frontend ci --ignore-scripts
           npm --prefix frontend run build
           node scripts/console_security_headers.mjs --cloudflare > frontend/dist/_headers
@@ -59,7 +58,6 @@ jobs:
       - name: Publish and verify the production release
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          BINGO_ENABLED: ${{ vars.TOKENCRAFT_CRAFT_IDENTITY_ENABLED == 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -68,12 +66,10 @@ jobs:
           read -r revision _ <<< "$remote_main"
           test "$revision" = "$GITHUB_SHA"
           wrangler=(npx --offline --yes "wrangler@$WRANGLER_VERSION")
-          if [[ "$BINGO_ENABLED" == true ]]; then
-            if ! "${wrangler[@]}" secret list --format json --config "$RUNNER_TEMP/wrangler.json" |
-              jq -e 'any(.[]; .name == "TOKENCRAFT_CRAFT_IDENTITY_SECRET")' >/dev/null; then
-              echo '::error::Set the TOKENCRAFT_CRAFT_IDENTITY_SECRET Worker secret before enabling Bingo.'
-              exit 1
-            fi
+          if ! "${wrangler[@]}" secret list --format json --config "$RUNNER_TEMP/wrangler.json" |
+            jq -e 'any(.[]; .name == "TOKENCRAFT_CRAFT_IDENTITY_SECRET")' >/dev/null; then
+            echo '::error::Set the TOKENCRAFT_CRAFT_IDENTITY_SECRET Worker secret before deploying.'
+            exit 1
           fi
           "${wrangler[@]}" deploy \
             --config "$RUNNER_TEMP/wrangler.json" --message "TokenCraft $GITHUB_SHA"
@@ -85,7 +81,7 @@ jobs:
               curl -fsS --max-time 15 "$PRODUCTION_ORIGIN/v1/catalog/offers" |
                 jq -e '.offers == []' >/dev/null
               curl -fsS --max-time 15 "$PRODUCTION_ORIGIN/v1/auth/craft" |
-                jq -e --argjson bingo "$BINGO_ENABLED" '.enabled == $bingo and .legacy_sign_in == ($bingo | not)' >/dev/null
+                jq -e '.enabled == true and .legacy_sign_in == false' >/dev/null
               exit 0
             fi
             sleep 5

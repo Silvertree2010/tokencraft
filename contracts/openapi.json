@@ -2422,6 +2422,9 @@
           "401": {
             "description": "The credential/code failed verification"
           },
+          "403": {
+            "description": "Manage linked sign-in methods in ArtCraft ID"
+          },
           "409": {
             "description": "That provider account is already connected to a different user"
           }
@@ -12868,6 +12871,12 @@
           },
           "legacy_sign_in": {
             "type": "boolean"
+          },
+          "sign_in_methods_url": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -12907,6 +12916,9 @@
                   "string",
                   "null"
                 ]
+              },
+              "reauthenticate": {
+                "type": "boolean"
               },
               "return_to": {
                 "type": [

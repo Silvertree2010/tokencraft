@@ -243,7 +243,7 @@ async fn provisions_the_invited_profile_once_and_recovers_a_lost_completion() {
   let principal = "5150ae61-c4f9-4d12-a092-000000000001";
   let fixture = Arc::new(Mutex::new(IdentityFixture {
     started: 175,
-    provisioning_profile: Some(json!({ "principalId": principal, "verifiedEmail": email })),
+    provisioning_profile: Some(json!({ "principalId": principal, "verifiedEmail": email, "keycloakSubject": principal })),
     fail_complete: true,
     ..Default::default()
   }));
@@ -299,7 +299,7 @@ async fn cancels_a_collision_without_linking_and_recovers_an_interrupted_cancell
   let principal = "5150ae61-c4f9-4d12-a092-000000000002";
   let fixture = Arc::new(Mutex::new(IdentityFixture {
     started: 200,
-    provisioning_profile: Some(json!({ "principalId": principal, "verifiedEmail": email })),
+    provisioning_profile: Some(json!({ "principalId": principal, "verifiedEmail": email, "keycloakSubject": principal })),
     fail_cancel: true,
     ..Default::default()
   }));
@@ -630,8 +630,15 @@ async fn connects_the_proven_tokencraft_user_and_checks_their_existing_access() 
     .with_state(fixture.clone());
   let (base, task) = listen(service).await;
   let mut state = test_state(pool.clone());
-  state.environment = config::Environment::Prod;
   let legacy = api_gateway::build_router(state.clone());
+  state.environment = config::Environment::Prod;
+  let unconfigured = api_gateway::build_router(state.clone());
+  let response = unconfigured.clone().oneshot(get("/v1/auth/craft", None)).await.unwrap();
+  let options = body_json(response).await;
+  assert_eq!(options["enabled"], false);
+  assert_eq!(options["legacy_sign_in"], false);
+  assert_eq!(unconfigured.oneshot(post("/v1/auth/login",
+    json!({ "email": unique_email(), "password": PASSWORD }), None)).await.unwrap().status(), 403);
   state.craft_identity = Some(Arc::new(
     CraftIdentity::new(
       &base,
@@ -647,7 +654,7 @@ async fn connects_the_proven_tokencraft_user_and_checks_their_existing_access() 
   let request = async |req| app.clone().oneshot(req).await.unwrap();
 
   let email = unique_email();
-  let signup = legacy.oneshot(post(
+  let signup = legacy.clone().oneshot(post(
     "/v1/auth/signup",
     json!({ "email": email, "password": PASSWORD }),
     None,
@@ -657,8 +664,9 @@ async fn connects_the_proven_tokencraft_user_and_checks_their_existing_access() 
   let old_cookie = session_cookie(&signup).unwrap();
   let signup = body_json(signup).await;
   let user_id = signup["user"]["id"].as_str().unwrap();
-  let accounts = request(get("/v1/accounts", Some(&old_cookie))).await;
+  let accounts = legacy.oneshot(get("/v1/accounts", Some(&old_cookie))).await.unwrap();
   assert_eq!(accounts.status(), 200);
+  assert_eq!(request(get("/v1/accounts", Some(&old_cookie))).await.status(), 401);
   let old_accounts = body_json(accounts).await;
   assert_eq!(old_accounts["accounts"][0]["role"], "owner");
 
@@ -754,7 +762,7 @@ async fn connects_the_proven_tokencraft_user_and_checks_their_existing_access() 
   assert!(session_cookie(&disputed).is_none());
   assert!(body_json(disputed).await["error"]["message"].as_str().unwrap().contains(review));
   assert!(fixture.lock().unwrap().linked.is_none());
-  assert_eq!(request(get("/v1/auth/me", Some(&old_cookie))).await.status(), 200);
+  assert_eq!(request(get("/v1/auth/me", Some(&old_cookie))).await.status(), 401);
   fixture.lock().unwrap().review_reference = None;
   let linked = request(confirm(&pending, APP)).await;
   assert_eq!(linked.status(), 204);
@@ -816,5 +824,75 @@ async fn connects_the_proven_tokencraft_user_and_checks_their_existing_access() 
       .status(),
     401
   );
+  task.abort();
+}
+
+#[tokio::test]
+async fn reconciles_a_direct_keycloak_profile_by_subject_after_fresh_sign_in() {
+  let pool = db::test_fixtures::create_test_pool().await;
+  let state = test_state(pool.clone());
+  let legacy = api_gateway::build_router(state.clone());
+  let email = unique_email();
+  let created = legacy.clone().oneshot(post("/v1/auth/signup",
+    json!({ "email": email, "password": PASSWORD }), None)).await.unwrap();
+  let old_cookie = session_cookie(&created).unwrap();
+  let body = body_json(created).await;
+  let user = body["user"]["id"].as_str().unwrap().parse::<ids::UserId>().unwrap();
+  let old_accounts = body_json(legacy.oneshot(get("/v1/accounts", Some(&old_cookie))).await.unwrap()).await;
+  let subject = format!("fixture-{email}");
+  db_queries::sso::create_sso_connection(&pool, db_queries::sso::NewSsoConnection {
+    user_id: &user,
+    provider: "artcraft",
+    provider_user_id: &format!("{ISSUER}#{subject}"),
+    provider_email: &email,
+    provider_user_display_name: None,
+  }).await.unwrap();
+  sqlx::query("UPDATE users SET password_hash = NULL, email_verified_at = now() WHERE id = $1")
+    .bind(user.as_str()).execute(&pool).await.unwrap();
+
+  let profile = |authenticated_at| json!({
+    "principalId": "44212ae4-b195-49d3-b3f4-09039762f2ac",
+    "keycloakSubject": subject,
+    "authenticatedAt": authenticated_at,
+    "verifiedEmail": "changed-email@example.test",
+  });
+  let fixture = Arc::new(Mutex::new(IdentityFixture {
+    started: 40,
+    provisioning_profile: Some(profile(chrono::Utc::now() - chrono::Duration::minutes(6))),
+    ..Default::default()
+  }));
+  let (base, task) = listen(Router::new().route("/v1/products/tokencraft/*route", route_post(identity_endpoint))
+    .with_state(fixture.clone())).await;
+  let app = api_gateway::build_router(api_gateway::state::AppState {
+    craft_identity: Some(Arc::new(CraftIdentity::new(&base, ISSUER, handle(1), APP, SESSION_SECRET, true).unwrap())),
+    environment: config::Environment::Prod,
+    ..state
+  });
+  let request = async |req| app.clone().oneshot(req).await.unwrap();
+  let begin = async |reauthenticate| {
+    let response = request(with_origin(post("/v1/auth/craft/start",
+      json!({ "action": "sign_in", "reauthenticate": reauthenticate, "return_to": "/connect" }), None), APP)).await;
+    let cookie = get_cookie(&response, BROWSER);
+    let url = reqwest::Url::parse(body_json(response).await["authorization_url"].as_str().unwrap()).unwrap();
+    let state = url.query_pairs().find(|(name, _)| name == "state").unwrap().1;
+    request(get(&format!("{CALLBACK}?state={state}&code=synthetic-code"), Some(&cookie))).await
+  };
+  let stale = begin(false).await;
+  assert_eq!(stale.headers()[header::LOCATION], "/login?craft=reauthenticate&redirect_to=%2Fconnect");
+  assert!(fixture.lock().unwrap().linked.is_none());
+
+  fixture.lock().unwrap().provisioning_profile = Some(profile(chrono::Utc::now()));
+  let fresh = begin(true).await;
+  assert_eq!(fresh.headers()[header::LOCATION], "/login?craft=confirm&redirect_to=%2Fconnect");
+  assert!(fixture.lock().unwrap().linked.is_none());
+  let consent = get_cookie(&fresh, CONFIRM);
+  let confirmed = request(with_origin(post("/v1/auth/craft/confirm",
+    json!({ "confirmed": true }), Some(&consent)), APP)).await;
+  assert_eq!(confirmed.status(), 204);
+  let shared = get_cookie(&confirmed, SESSION);
+  let me = body_json(request(get("/v1/auth/me", Some(&shared))).await).await;
+  assert_eq!(me["user"]["id"], user.as_str());
+  assert_eq!(body_json(request(get("/v1/accounts", Some(&shared))).await).await, old_accounts);
+  assert_eq!(fixture.lock().unwrap().operation_count, 0);
   task.abort();
 }

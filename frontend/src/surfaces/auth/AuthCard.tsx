@@ -44,11 +44,12 @@ export function openCraftAuthorization(authorizationUrl: string) {
   window.location.assign(destination);
 }
 
-export function ArtCraftSignIn({ options, invitation, returnTo, disabled }: {
+export function ArtCraftSignIn({ options, invitation, returnTo, disabled, reauthenticate }: {
   options: CraftSignInOptions;
   invitation?: string;
   returnTo?: string;
   disabled?: boolean;
+  reauthenticate?: boolean;
 }) {
   const [organization, setOrganization] = useState("");
   const [busy, setBusy] = useState(false);
@@ -60,7 +61,7 @@ export function ArtCraftSignIn({ options, invitation, returnTo, disabled }: {
     setBusy(true);
     setError(null);
     try {
-      const result = await api.craftSignIn({ invitation, organization: domain, return_to: returnTo });
+      const result = await api.craftSignIn({ invitation, organization: domain, return_to: returnTo, reauthenticate });
       openCraftAuthorization(result.authorization_url);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "ArtCraft ID is temporarily unavailable.");
@@ -71,7 +72,7 @@ export function ArtCraftSignIn({ options, invitation, returnTo, disabled }: {
   return (
     <div className="space-y-3">
       <Button type="button" className="w-full" disabled={busy || disabled} onClick={() => void start()}>
-        {busy ? "Opening Craft sign-in…" : "Continue with Craft"}
+        {busy ? "Opening ArtCraft ID…" : "Continue with ArtCraft ID"}
       </Button>
       {options.enterprise_sso && <form className="space-y-2" onSubmit={(event: FormEvent) => {
         event.preventDefault();

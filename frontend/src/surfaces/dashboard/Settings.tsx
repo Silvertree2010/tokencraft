@@ -10,16 +10,18 @@ import { MONOGRAM_GRADIENTS, monogramGradientCss } from "@/lib/gradients";
 import { githubSsoEnabled, startGithubSignIn } from "@/lib/github";
 import { googleSsoEnabled, requestGoogleAccessToken } from "@/lib/google";
 import { ConnectedProviders } from "@/surfaces/providers/ConnectedProviders";
+import { useCraftSignInOptions } from "@/surfaces/auth/AuthCard";
 
 export default function Settings() {
   const { user, ssoProviders } = useAuth();
+  const { options } = useCraftSignInOptions();
   if (!user) return null;
 
-  const factoids: { label: string; on: boolean }[] = [
+  const factoids: { label: string; on: boolean }[] = options?.legacy_sign_in ? [
     { label: "Password", on: user.has_password },
     { label: "Google SSO", on: ssoProviders.includes("google") },
     { label: "GitHub SSO", on: ssoProviders.includes("github") },
-  ];
+  ] : [];
 
   return (
     <div className="max-w-3xl space-y-8">
@@ -79,8 +81,16 @@ export default function Settings() {
       <AvatarCard />
 
       <ChangeEmailCard />
-      <ChangePasswordCard />
-      <LoginMethodsCard />
+      {options?.legacy_sign_in && <><ChangePasswordCard /><LoginMethodsCard /></>}
+      {options?.sign_in_methods_url && !options.legacy_sign_in && (
+        <Card className="p-6">
+          <h2 className="font-display font-semibold">ArtCraft ID</h2>
+          <p className="mt-1 text-sm text-muted">Manage the providers and credentials you use across Craft apps.</p>
+          <a className="mt-3 inline-block text-sm font-medium text-brand hover:underline" href={options.sign_in_methods_url}>
+            Manage sign-in methods
+          </a>
+        </Card>
+      )}
       <SessionsCard />
     </div>
   );

@@ -31,6 +31,8 @@ pub struct CraftAvailability {
   pub legacy_google_proof: bool,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub legacy_artcraft_portal: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub sign_in_methods_url: Option<String>,
 }
 
 #[utoipa::path(get, path = "/v1/auth/craft", tag = "auth", responses(
@@ -51,6 +53,7 @@ pub async fn craft_available(State(state): State<AppState>) -> ApiResult<Respons
       legacy_google_proof: state.craft_identity.as_ref().is_some_and(|client| client.legacy_google.is_some()),
       legacy_artcraft_portal: state.craft_identity.as_ref()
         .and_then(|identity| identity.legacy_artcraft_portal.as_ref()).map(ToString::to_string),
+      sign_in_methods_url: state.craft_identity.as_ref().map(|client| client.sign_in_methods_url()),
     })
     .into_response(),
   ))
@@ -59,7 +62,13 @@ pub async fn craft_available(State(state): State<AppState>) -> ApiResult<Respons
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CraftStart {
-  SignIn { invitation: Option<String>, organization: Option<String>, return_to: Option<String> },
+  SignIn {
+    invitation: Option<String>,
+    organization: Option<String>,
+    return_to: Option<String>,
+    #[serde(default)]
+    reauthenticate: bool,
+  },
   Connect { email: String, password: String, organization: Option<String>, return_to: Option<String> },
   ConnectGithub { organization: Option<String>, return_to: Option<String> },
   ConnectGoogle { organization: Option<String>, return_to: Option<String> },
@@ -112,12 +121,12 @@ pub async fn craft_start(
   if !queries::on_writer(&state.pool).await? {
     return Err(craft::unavailable());
   }
-  let (proof, invitation_code, organization) = match input {
+  let (proof, invitation_code, organization, reauthenticate) = match input {
     CraftStart::ConnectGithub { organization, .. } =>
       return start_provider_proof(&state, client, LegacyProvider::Github, organization.as_deref(), return_to).await,
     CraftStart::ConnectGoogle { organization, .. } =>
       return start_provider_proof(&state, client, LegacyProvider::Google, organization.as_deref(), return_to).await,
-    CraftStart::SignIn { invitation, organization, .. } => {
+    CraftStart::SignIn { invitation, organization, reauthenticate, .. } => {
       let code = match invitation {
         Some(credential) if !credential.is_empty() && credential.len() <= 255 => {
           Some(resolve_invitation(&state.pool, &credential).await?.code)
@@ -125,7 +134,7 @@ pub async fn craft_start(
         Some(_) => return Err(ApiError::BadRequest("invalid invitation".into())),
         None => None,
       };
-      (None, code, organization)
+      (None, code, organization, reauthenticate)
     }
     CraftStart::Connect { email, password, organization, .. } => {
       let observed = users::find_user_by_email(&state.pool, &canonicalize(&email)).await?;
@@ -140,11 +149,11 @@ pub async fn craft_start(
         queries::password_proof(&state.pool, &user.id, hash)
           .await?
           .ok_or_else(invalid_proof)?,
-      ), None, organization)
+      ), None, organization, true)
     }
   };
   let (authorization_url, binding) = start_shared_flow(&state, client, proof.as_ref(),
-    invitation_code.as_deref(), organization.as_deref(), return_to).await?;
+    invitation_code.as_deref(), organization.as_deref(), return_to, reauthenticate).await?;
   let mut response =
     private_response(Json(CraftAuthorization { authorization_url }).into_response());
   set_cookie_header(&mut response, &craft::cookie(BROWSER_COOKIE, &binding, FLOW_SECONDS));
@@ -162,8 +171,9 @@ async fn start_shared_flow(
   invitation_code: Option<&str>,
   organization: Option<&str>,
   return_to: Option<&str>,
+  reauthenticate: bool,
 ) -> ApiResult<(String, String)> {
-  let (authorization_url, oauth_state, binding) = client.start(proof.is_some(), organization).await?;
+  let (authorization_url, oauth_state, binding) = client.start(reauthenticate, organization).await?;
   queries::save_browser_flow(
     &state.pool,
     &client.handle_digest(&oauth_state),
@@ -278,7 +288,7 @@ async fn finish_provider_proof(state: &AppState, headers: &HeaderMap, input: Cra
   };
   let proof = queries::provider_proof(&state.pool, provider.name(), &subject, authenticated_at).await?.ok_or_else(invalid_proof)?;
   let (authorization_url, binding) = start_shared_flow(
-    state, client, Some(&proof), None, flow.organization.as_deref(), flow.return_to.as_deref(),
+    state, client, Some(&proof), None, flow.organization.as_deref(), flow.return_to.as_deref(), true,
   ).await?;
   let location = HeaderValue::try_from(authorization_url).map_err(|_| craft::unavailable())?;
   let mut response = private_response((StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response());
@@ -293,7 +303,10 @@ pub async fn craft_callback(
   headers: HeaderMap,
   Query(input): Query<CraftCallback>,
 ) -> Response {
-  let mut response = match finish_callback(&state, &headers, input).await {
+  let Ok((client, oauth_state, binding, flow)) = callback_flow(&state, &headers, &input).await else {
+    return redirect("/login?craft=failed");
+  };
+  let mut response = match finish_callback(&state, client, &headers, input, &oauth_state, binding, flow).await {
     Ok(response) => response,
     Err(_) => redirect("/login?craft=failed"),
   };
@@ -301,45 +314,67 @@ pub async fn craft_callback(
   response
 }
 
-async fn finish_callback(
-  state: &AppState,
-  headers: &HeaderMap,
-  input: CraftCallback,
-) -> ApiResult<Response> {
+async fn callback_flow<'a>(
+  state: &'a AppState,
+  headers: &'a HeaderMap,
+  input: &CraftCallback,
+) -> ApiResult<(&'a CraftIdentity, String, &'a str, queries::BrowserFlow)> {
   let client = client(state)?;
   let binding = required_cookie(headers, BROWSER_COOKIE)?;
-  let oauth_state = input
-    .state
-    .filter(|value| craft::is_handle(value))
+  let oauth_state = input.state.as_ref().filter(|value| craft::is_handle(value))
     .ok_or_else(craft::invalid_session)?;
-  let code = input
-    .code
-    .filter(|value| !value.is_empty() && value.len() <= 2048)
-    .ok_or_else(craft::invalid_session)?;
-  if input.error.is_some() {
-    return Err(craft::invalid_session());
-  }
   let flow = queries::consume_browser_flow(
     &state.pool,
-    &client.handle_digest(&oauth_state),
+    &client.handle_digest(oauth_state),
     &client.handle_digest(binding),
   )
   .await?
   .ok_or_else(craft::invalid_session)?;
-  let result = client.finish(&oauth_state, &code, binding).await?;
+  Ok((client, oauth_state.clone(), binding, flow))
+}
+
+async fn finish_callback(
+  state: &AppState,
+  client: &CraftIdentity,
+  headers: &HeaderMap,
+  input: CraftCallback,
+  oauth_state: &str,
+  binding: &str,
+  flow: queries::BrowserFlow,
+) -> ApiResult<Response> {
+  let code = input.code.as_deref()
+    .filter(|value| !value.is_empty() && value.len() <= 2048 && input.error.is_none());
+  let Some(code) = code else {
+    let status = match input.error.as_deref() {
+      Some("access_denied") => "cancelled",
+      Some("login_required" | "interaction_required" | "account_selection_required" | "consent_required") => "reauthenticate",
+      _ => "failed",
+    };
+    return login_redirect(client, status, flow.return_to.as_deref(), None);
+  };
+  let result = client.finish(oauth_state, code, binding).await?;
   if let Some(proof) = flow.proof {
-    queries::save_confirmation(&state.pool, &client.handle_digest(&result.sign_in), &proof).await?;
-    let mut response = login_redirect(client, "confirm", flow.return_to.as_deref(), None)?;
-    set_cookie_header(
-      &mut response,
-      &craft::cookie(CONFIRM_COOKIE, &result.sign_in, FLOW_SECONDS),
-    );
-    return Ok(response);
+    return link_confirmation(state, client, &result.sign_in, &proof, flow.return_to.as_deref()).await;
   }
   if !result.linked {
     let Some(identity) = result.provisioning else {
       return login_redirect(client, "needs-link", flow.return_to.as_deref(), None);
     };
+    // Match the original issuer and subject verified by Bingo before offering a new profile.
+    let subject = client.legacy_artcraft_subject(&identity.keycloak_subject)?;
+    let proof = queries::provider_proof(&state.pool, "artcraft", &subject, identity.authenticated_at).await?;
+    if let Some(proof) = proof {
+      let destination = flow.invitation_code.as_deref().map(|code| join_location(client, code)).transpose()?;
+      let return_to = destination.as_deref().or(flow.return_to.as_deref());
+      let now = Utc::now();
+      if !identity.authenticated_at.is_some_and(|time| {
+        time > now - chrono::Duration::minutes(5) && time <= now + chrono::Duration::seconds(5)
+      }) {
+        return login_redirect(client, "reauthenticate", return_to, None);
+      }
+      return link_confirmation(state, client, &result.sign_in, &proof, return_to).await;
+    }
+
     queries::save_provision_attempt(&state.pool, &client.handle_digest(&result.sign_in), &identity.principal_id,
       identity.verified_email.as_deref(), flow.invitation_code.as_deref(), flow.return_to.as_deref()).await?;
     let action = if flow.invitation_code.is_some() { "join" } else { "create" };
@@ -356,6 +391,19 @@ async fn finish_callback(
     redirect(flow.return_to.as_deref().unwrap_or("/dashboard"))
   };
   Ok(signed_in(state, response, &cookie))
+}
+
+async fn link_confirmation(
+  state: &AppState,
+  client: &CraftIdentity,
+  sign_in: &str,
+  proof: &queries::LocalProof,
+  destination: Option<&str>,
+) -> ApiResult<Response> {
+  queries::save_confirmation(&state.pool, &client.handle_digest(sign_in), proof).await?;
+  let mut response = login_redirect(client, "confirm", destination, None)?;
+  set_cookie_header(&mut response, &craft::cookie(CONFIRM_COOKIE, sign_in, FLOW_SECONDS));
+  Ok(response)
 }
 
 #[derive(Deserialize, ToSchema)]

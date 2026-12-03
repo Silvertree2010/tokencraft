@@ -1,8 +1,9 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { gatewayRoutes } from "./production-routes.mjs";
 
-const [image, revision] = process.argv.slice(2);
+const [image, revision, gatewayRevision = revision] = process.argv.slice(2);
 const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
 const {
   TOKENCRAFT_CRAFT_IDENTITY_VPC_SERVICE_ID: bingoService,
@@ -11,9 +12,25 @@ const {
 } = process.env;
 if (!/^[a-f0-9]{32}$/.test(accountId ?? "") ||
     !/^[a-f0-9]{40}$/.test(revision ?? "") ||
+    !/^[a-f0-9]{40}$/.test(gatewayRevision ?? "") ||
     !image?.startsWith(`registry.cloudflare.com/${accountId}/tokencraft-gateway@sha256:`) ||
     !/@sha256:[a-f0-9]{64}$/.test(image)) {
   throw new Error("Set CLOUDFLARE_ACCOUNT_ID and pass the pinned gateway image and full source revision");
+}
+
+if (gatewayRevision !== revision) {
+  const changes = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", gatewayRevision, revision], {
+    cwd: fileURLToPath(new URL("../../", import.meta.url)),
+    encoding: "utf8",
+  }).split("\0").filter(Boolean);
+  const releaseFiles = new Set([
+    "deploy/cloudflare/production-config.mjs",
+    "scripts/smoke_hosted_console.sh",
+    "scripts/test_smoke_hosted_console.py",
+  ]);
+  if (changes.some((path) => !path.startsWith("frontend/") && !path.startsWith("docs/") && !releaseFiles.has(path))) {
+    throw new Error("Reuse a production gateway only for a console-only release");
+  }
 }
 
 const assets = new URL("../../frontend/dist/", import.meta.url);
@@ -23,25 +40,15 @@ if (release.source_revision !== revision || release.static_preview === true || r
   throw new Error("Build the same-origin hosted console from the gateway revision");
 }
 
-let identity = {};
-if (bingoService || bingoOrigin || bingoIssuer) {
-  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(bingoService ?? "")) {
-    throw new Error("Set TOKENCRAFT_CRAFT_IDENTITY_VPC_SERVICE_ID to the Bingo HTTPS VPC Service ID");
-  }
-  const privateUrl = new URL(bingoOrigin ?? "");
-  const issuer = new URL(bingoIssuer ?? "");
-  if (![privateUrl, issuer].every((url) =>
-    url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash
-  ) || privateUrl.pathname !== "/" || issuer.pathname.endsWith("/")) {
-    throw new Error("Set the Bingo private HTTPS origin and full public Keycloak realm issuer");
-  }
-  identity = {
-    vars: {
-      TOKENCRAFT_CRAFT_IDENTITY_ORIGIN: privateUrl.origin,
-      TOKENCRAFT_CRAFT_IDENTITY_ISSUER: issuer.href,
-    },
-    vpc_services: [{ binding: "TOKENCRAFT_CRAFT_IDENTITY_SERVICE", service_id: bingoService }],
-  };
+if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(bingoService ?? "")) {
+  throw new Error("Set TOKENCRAFT_CRAFT_IDENTITY_VPC_SERVICE_ID to the Bingo HTTPS VPC Service ID");
+}
+const privateUrl = new URL(bingoOrigin ?? "");
+const issuer = new URL(bingoIssuer ?? "");
+if (![privateUrl, issuer].every((url) =>
+  url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash
+) || privateUrl.pathname !== "/" || !/^\/realms\/[^/]+$/.test(issuer.pathname)) {
+  throw new Error("Set the Bingo private HTTPS origin and full public Keycloak realm issuer");
 }
 
 console.log(JSON.stringify({
@@ -54,10 +61,11 @@ console.log(JSON.stringify({
   preview_urls: false,
   vars: {
     CONSOLE_ORIGIN: "https://tokencraft-console.brandon-396.workers.dev",
-    SOURCE_REVISION: revision,
-    ...identity.vars,
+    SOURCE_REVISION: gatewayRevision,
+    TOKENCRAFT_CRAFT_IDENTITY_ORIGIN: privateUrl.origin,
+    TOKENCRAFT_CRAFT_IDENTITY_ISSUER: issuer.href,
   },
-  vpc_services: identity.vpc_services,
+  vpc_services: [{ binding: "TOKENCRAFT_CRAFT_IDENTITY_SERVICE", service_id: bingoService }],
   version_metadata: { binding: "WORKER_VERSION" },
   assets: {
     directory: fileURLToPath(assets),

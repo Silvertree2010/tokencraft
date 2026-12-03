@@ -470,11 +470,12 @@ export type CraftSignInOptions = {
   legacy_github_proof: boolean;
   legacy_google_proof: boolean;
   legacy_artcraft_portal?: string;
+  sign_in_methods_url?: string;
 };
 
 export const api = {
   craftAvailability: (signal?: AbortSignal) => request<CraftSignInOptions>("GET", "/v1/auth/craft", undefined, signal),
-  craftSignIn: (details?: ({ email: string; password: string } | { invitation?: string })
+  craftSignIn: (details?: ({ email: string; password: string } | { invitation?: string; reauthenticate?: boolean })
     & { organization?: string; return_to?: string }) => request<{ authorization_url: string }>(
     "POST", "/v1/auth/craft/start", details && "password" in details
       ? { action: "connect", ...details } : { action: "sign_in", ...details },

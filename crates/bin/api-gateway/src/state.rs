@@ -45,6 +45,6 @@ pub struct AppState {
 
 impl AppState {
   pub(crate) fn requires_craft_sign_in(&self) -> bool {
-    self.environment.is_hosted() && self.craft_identity.is_some()
+    self.environment.is_hosted()
   }
 }

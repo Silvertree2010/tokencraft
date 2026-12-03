@@ -51,7 +51,6 @@ export class Gateway extends DurableObject {
       TOKENCRAFT_CRAFT_IDENTITY_ORIGIN: origin, TOKENCRAFT_CRAFT_IDENTITY_ISSUER: issuer,
       TOKENCRAFT_CRAFT_IDENTITY_SECRET: secret, TOKENCRAFT_CRAFT_IDENTITY_SERVICE: service,
     } = this.env;
-    if (!origin && !issuer && !service) return {};
     if (!origin || !issuer || !/^[A-Za-z0-9_-]{43}$/.test(secret ?? "") || !service) {
       throw new Error("TokenCraft Bingo VPC binding and identity settings are incomplete");
     }

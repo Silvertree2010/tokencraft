@@ -140,11 +140,15 @@ export default function Login() {
       ) : null}
     >
       {!craft && <CraftSignInStatus unavailable={unavailable} />}
+      {craft && !craft.enabled && !craft.legacy_sign_in && <CraftSignInStatus unavailable />}
+      {craftResult === "reauthenticate" && (
+        <p role="status" className="text-sm text-muted">Sign in again with ArtCraft ID to continue.</p>
+      )}
       {craft?.enabled && (
         <div className="space-y-3">
-          {!connecting && <ArtCraftSignIn options={craft} returnTo={from} disabled={busy} />}
+          {!connecting && <ArtCraftSignIn options={craft} returnTo={from} disabled={busy} reauthenticate={craftResult === "reauthenticate"} />}
           {!connecting && craft.legacy_artcraft_portal && (
-            <a href={craft.legacy_artcraft_portal} className="block text-center text-sm font-medium text-brand hover:underline">Use my existing ArtCraft sign-in</a>
+            <a href={craft.legacy_artcraft_portal} className="block text-center text-sm font-medium text-brand hover:underline">Connect an existing ArtCraft profile</a>
           )}
           <Button type="button" variant="ghost" className="w-full" disabled={busy} onClick={() => { setConnecting(!connecting); setError(null); }}>
             {connecting ? "Back to sign-in" : "Connect an existing TokenCraft account"}
@@ -167,6 +171,7 @@ export default function Login() {
           )}
         </div>
       )}
+      {craftResult === "cancelled" && <p role="status" className="text-sm text-muted">ArtCraft ID sign-in was cancelled.</p>}
       {craftResult === "failed" && <p role="alert" className="text-sm text-rose-500">Craft sign-in didn’t finish. Try again.</p>}
       {craftResult === "google-reauthenticate" && <p role="alert" className="text-sm text-rose-500">Sign in to Google again in this browser, then retry the connection.</p>}
       {craft?.legacy_sign_in && !connecting && <>

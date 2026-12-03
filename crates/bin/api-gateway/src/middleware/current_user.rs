@@ -115,6 +115,7 @@ async fn credential(headers: &HeaderMap, state: &AppState) -> Result<Credential,
       let user = client.check(token).await?;
       Ok(Credential::Shared { digest: client.handle_digest(token), user })
     }
+    SessionCookie::Missing if state.requires_craft_sign_in() => Err(craft::invalid_session()),
     SessionCookie::Missing => Ok(Credential::Legacy(session_claims(headers, state)?)),
     SessionCookie::Invalid => Err(craft::invalid_session()),
   }
