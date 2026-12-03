@@ -51,6 +51,11 @@ if (![privateUrl, issuer].every((url) =>
   throw new Error("Set the Bingo private HTTPS origin and full public Keycloak realm issuer");
 }
 
+const providerPilot = process.env.TOKENCRAFT_PROVIDER_PILOT === "true";
+const catalog = providerPilot
+  ? JSON.stringify(JSON.parse(readFileSync(new URL("provider-pilot.json", import.meta.url), "utf8")))
+  : undefined;
+
 console.log(JSON.stringify({
   name: "tokencraft-console",
   account_id: accountId,
@@ -62,19 +67,28 @@ console.log(JSON.stringify({
   vars: {
     CONSOLE_ORIGIN: "https://tokencraft-console.brandon-396.workers.dev",
     SOURCE_REVISION: gatewayRevision,
+    TOKENCRAFT_PROVIDER_CATALOG: catalog,
     TOKENCRAFT_CRAFT_IDENTITY_ORIGIN: privateUrl.origin,
     TOKENCRAFT_CRAFT_IDENTITY_ISSUER: issuer.href,
   },
   vpc_services: [{ binding: "TOKENCRAFT_CRAFT_IDENTITY_SERVICE", service_id: bingoService }],
   version_metadata: { binding: "WORKER_VERSION" },
+  triggers: { crons: providerPilot ? ["* * * * *"] : [] },
+  ...(providerPilot && { observability: { enabled: true, logs: { invocation_logs: false } } }),
   assets: {
     directory: fileURLToPath(assets),
     binding: "ASSETS",
     not_found_handling: "single-page-application",
     run_worker_first: gatewayRoutes,
   },
-  durable_objects: { bindings: [{ name: "GATEWAY", class_name: "Gateway" }] },
-  migrations: [{ tag: "gateway-v1", new_sqlite_classes: ["Gateway"] }],
+  durable_objects: { bindings: [
+    { name: "GATEWAY", class_name: "Gateway" },
+    { name: "PROVIDER_JOB_STATE", class_name: "ProviderJobState" },
+  ] },
+  migrations: [
+    { tag: "gateway-v1", new_sqlite_classes: ["Gateway"] },
+    { tag: "provider-pilot-v1", new_sqlite_classes: ["ProviderJobState"] },
+  ],
   containers: [{
     class_name: "Gateway",
     scheduling_policy: "durable_object",

@@ -7,6 +7,10 @@ on:
         description: Digest-pinned TokenCraft gateway image in the Storyteller registry
         required: true
         type: string
+      fal_pilot:
+        description: Enable Storyteller-funded FLUX.1 schnell for the fal pilot
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,6 +29,7 @@ jobs:
       PRODUCTION_ORIGIN: https://tokencraft-console.brandon-396.workers.dev
       WRANGLER_VERSION: 4.170.0
       WRANGLER_SEND_METRICS: "false"
+      TOKENCRAFT_PROVIDER_PILOT: ${{ inputs.fal_pilot }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,8 +72,10 @@ jobs:
           test "$revision" = "$GITHUB_SHA"
           wrangler=(npx --offline --yes "wrangler@$WRANGLER_VERSION")
           if ! "${wrangler[@]}" secret list --format json --config "$RUNNER_TEMP/wrangler.json" |
-            jq -e 'any(.[]; .name == "TOKENCRAFT_CRAFT_IDENTITY_SECRET")' >/dev/null; then
-            echo '::error::Set the TOKENCRAFT_CRAFT_IDENTITY_SECRET Worker secret before deploying.'
+            jq -e --arg pilot "$TOKENCRAFT_PROVIDER_PILOT" '
+              any(.[]; .name == "TOKENCRAFT_CRAFT_IDENTITY_SECRET" and .type == "secret_text") and
+              ($pilot != "true" or any(.[]; .name == "FAL_KEY" and .type == "secret_text"))' >/dev/null; then
+            echo '::error::The Bingo Worker secret or enabled fal pilot secret is missing.'
             exit 1
           fi
           "${wrangler[@]}" deploy \
@@ -79,7 +86,8 @@ jobs:
               bash scripts/smoke_hosted_console.sh "$PRODUCTION_ORIGIN" "$PRODUCTION_ORIGIN" \
                 "$GITHUB_SHA" frontend/dist/release.json
               curl -fsS --max-time 15 "$PRODUCTION_ORIGIN/v1/catalog/offers" |
-                jq -e '.offers == []' >/dev/null
+                jq -e --arg pilot "$TOKENCRAFT_PROVIDER_PILOT" '
+                  [.offers[].id] == (if $pilot == "true" then ["fal_flux_schnell"] else [] end)' >/dev/null
               curl -fsS --max-time 15 "$PRODUCTION_ORIGIN/v1/auth/craft" |
                 jq -e '.enabled == true and .legacy_sign_in == false' >/dev/null
               exit 0
