@@ -83,12 +83,14 @@ pub(crate) struct IssuedSession {
   pub session: String,
   pub local_account_id: String,
   pub expires_at: DateTime<Utc>,
+  pub bingo_id: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LocalAccount {
   local_account_id: String,
+  bingo_id: Option<String>,
 }
 
 impl CraftIdentity {
@@ -412,7 +414,7 @@ impl CraftIdentity {
   }
 
   pub(crate) async fn issue(&self, sign_in: &str) -> ApiResult<IssuedSession> {
-    let result: IssuedSession = self
+    let mut result: IssuedSession = self
       .call("sessions/issue", json!({ "signIn": sign_in }))
       .await?;
     if !is_handle(&result.session)
@@ -421,14 +423,16 @@ impl CraftIdentity {
     {
       return Err(unavailable());
     }
+    result.bingo_id = result.bingo_id.filter(|id| valid_bingo_id(id));
     Ok(result)
   }
 
-  pub(crate) async fn check(&self, session: &str) -> ApiResult<UserId> {
+  pub(crate) async fn check(&self, session: &str) -> ApiResult<(UserId, Option<String>)> {
     let result: LocalAccount = self
       .call("sessions/check", json!({ "session": session }))
       .await?;
-    result.local_account_id.parse().map_err(|_| unavailable())
+    let user = result.local_account_id.parse().map_err(|_| unavailable())?;
+    Ok((user, result.bingo_id.filter(|id| valid_bingo_id(id))))
   }
 
   pub(crate) async fn revoke(&self, session: &str) -> ApiResult<()> {
@@ -437,6 +441,12 @@ impl CraftIdentity {
       .await?;
     Ok(())
   }
+}
+
+fn valid_bingo_id(id: &str) -> bool {
+  id.strip_prefix("usr_").is_some_and(|encoded| {
+    encoded.len() == 22 && URL_SAFE_NO_PAD.decode(encoded).is_ok_and(|bytes| bytes.len() == 16)
+  })
 }
 
 fn trusted_url(input: &str, local: bool) -> anyhow::Result<Url> {

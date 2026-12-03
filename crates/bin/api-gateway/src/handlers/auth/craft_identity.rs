@@ -657,8 +657,16 @@ async fn finish_session(
     Ok(craft::cookie(SESSION_COOKIE, &issued.session, age))
   }
   .await;
-  if result.is_err() {
-    let _ = client.revoke(&issued.session).await;
+  match &result {
+    Ok(_) => {
+      if let Some(bingo_id) = &issued.bingo_id {
+        tracing::Span::current().record("bingo_id", bingo_id.as_str());
+        tracing::info!(bingo_id = %bingo_id, "Craft session established");
+      }
+    }
+    Err(_) => {
+      let _ = client.revoke(&issued.session).await;
+    }
   }
   result
 }

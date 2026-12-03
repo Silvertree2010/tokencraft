@@ -72,15 +72,15 @@ impl AuthContext {
     require_writer: bool,
   ) -> Result<Self, ApiError> {
     if require_writer && !craft_queries::on_writer(&mut *exec).await? { return Err(craft::unavailable()); }
-    let (session_id, user_id, version, shared) = match presented {
-      Credential::Shared { digest, user } => {
+    let (session_id, user_id, version, shared, bingo_id) = match presented {
+      Credential::Shared { digest, user, bingo_id } => {
         let (id, version) = craft_queries::session_binding(&mut *exec, &digest).await?.ok_or_else(craft::invalid_session)?;
-        (SessionId::from_trusted(id), user, version, true)
+        (SessionId::from_trusted(id), user, version, true, bingo_id)
       }
       Credential::Legacy(claims) => {
         let user = UserId::from_trusted(claims.uid);
         if craft_queries::has_account(&mut *exec, &user).await? { return Err(craft::invalid_session()); }
-        (SessionId::from_trusted(claims.sid), user, claims.sv, false)
+        (SessionId::from_trusted(claims.sid), user, claims.sv, false, None)
       }
     };
     let session = sessions::find_authenticated_session(&mut *exec, &session_id, &user_id, version)
@@ -90,6 +90,9 @@ impl AuthContext {
       return Err(ApiError::Unauthorized("session expired".into()));
     }
 
+    if let Some(bingo_id) = bingo_id {
+      tracing::Span::current().record("bingo_id", bingo_id.as_str());
+    }
     Ok(AuthContext { user: session.user, session_id, impersonating: session.impersonating, shared })
   }
 
@@ -105,15 +108,15 @@ impl AuthContext {
 
 enum Credential {
   Legacy(SessionClaims),
-  Shared { digest: [u8; 32], user: UserId },
+  Shared { digest: [u8; 32], user: UserId, bingo_id: Option<String> },
 }
 
 async fn credential(headers: &HeaderMap, state: &AppState) -> Result<Credential, ApiError> {
   match craft::opaque_cookie(headers, craft::SESSION_COOKIE) {
     SessionCookie::Token(token) => {
       let client = state.craft_identity.as_ref().ok_or_else(craft::unavailable)?;
-      let user = client.check(token).await?;
-      Ok(Credential::Shared { digest: client.handle_digest(token), user })
+      let (user, bingo_id) = client.check(token).await?;
+      Ok(Credential::Shared { digest: client.handle_digest(token), user, bingo_id })
     }
     SessionCookie::Missing if state.requires_craft_sign_in() => Err(craft::invalid_session()),
     SessionCookie::Missing => Ok(Credential::Legacy(session_claims(headers, state)?)),
