@@ -39,6 +39,10 @@ Add `diagnostic=warnings` to `GET /v1/requests` for requests with an unconfirmed
 
 The Requests console uses the same server-side filter. Use `client.list({ diagnostic: "warnings" })` in TypeScript or `client.list_diagnostic(filters, RequestDiagnostic::Warnings)` in Rust.
 
+In **Requests → Library**, browse successful generations for the selected project. Open a result to preview it, download its files, or jump to its request. The Library also offers retrieval for archived outputs when [request content retention](chat-history.md) is configured.
+
+Use **Requests → Generation jobs** to inspect jobs across the selected organization. Return to **History** for request traces in the selected project.
+
 In Requests, the **Provider data handling** panel shows the admitted offer's saved provider, declared processing regions and retention, and recorded input types. Use the waterfall’s execution path to see the provider attempts and any downstream provider reported after dispatch.
 
 The fal and Kinovi connectors look up the same job once more when an artifact's signed URL declares an elapsed expiry. If that lookup still yields an expired link or the link is unavailable, the connector returns HTTP 410 with `{"error":"provider_artifact_expired"}`. The waterfall records the fixed code and the request enters reconciliation. Eligible project administrators can recheck the original job through Requests.

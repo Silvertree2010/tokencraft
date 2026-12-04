@@ -1,14 +1,15 @@
 import { Link } from "react-router-dom";
-import { ChevronLeft, ChevronRight, Table2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Table2 } from "lucide-react";
 import { Button, Card, Select } from "@/components/ui";
 import { formatNanoUsd, formatProviderCharge, providerLabel, type UsageGroupBy, type UsageReport } from "@/surfaces/comparison/api";
 import { groupLabels, shortDay, usageModelName } from "./usageData";
 import type { UsageResult } from "./useUsageReport";
 
-export function UsageBreakdown({ result, groupBy, page, keyAttribution, onGroup, onPrevious, onNext, onRetry, onKeyFilter, requestLink }: {
+export function UsageBreakdown({ result, groupBy, page, keyAttribution, onGroup, onPrevious, onNext, onRetry, onKeyFilter, onDownload, requestLink }: {
   result?: UsageResult; groupBy: UsageGroupBy; page: number;
   keyAttribution: boolean;
   onKeyFilter: (key: string) => void;
+  onDownload: (report: UsageReport) => void;
   onGroup: (group: UsageGroupBy) => void; onPrevious: () => void; onNext: (cursor: string) => void; onRetry: () => void;
   requestLink?: (report: UsageReport, group: UsageReport["groups"][number]) => string;
 }) {
@@ -17,12 +18,17 @@ export function UsageBreakdown({ result, groupBy, page, keyAttribution, onGroup,
     <Card className="min-w-0 overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-5">
         <h2 className="flex items-center gap-2 font-display text-lg font-semibold"><Table2 className="h-4 w-4 text-brand" aria-hidden /> Usage breakdown</h2>
-        <label className="flex items-center gap-2 text-sm text-muted">Group by
-          <Select className="h-9 rounded-lg" value={groupBy} onValueChange={(value) => onGroup(value as UsageGroupBy)}>
-            {Object.entries(groupLabels).filter(([key]) => key !== "api_key" || keyAttribution)
-              .map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </Select>
-        </label>
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          <label className="flex items-center gap-2 whitespace-nowrap text-sm text-muted">Group by
+            <Select className="min-h-8" value={groupBy} onValueChange={(value) => onGroup(value as UsageGroupBy)}>
+              {Object.entries(groupLabels).filter(([key]) => key !== "api_key" || keyAttribution)
+                .map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </Select>
+          </label>
+          <Button type="button" variant="outline" disabled={!report} onClick={() => { if (report) onDownload(report); }}>
+            <Download className="size-4" aria-hidden /> Download JSON page
+          </Button>
+        </div>
       </div>
       {!result && <p className="border-t border-border px-5 py-6 text-sm text-muted" role="status">Loading breakdown…</p>}
       {result?.error && <div className="flex flex-wrap items-center gap-3 border-t border-border px-5 py-4" role="alert">

@@ -258,6 +258,10 @@ jobs:
         env:
           TOKENCRAFT_REQUIRE_SOURCE_REVISION: "1"
           TOKENCRAFT_SOURCE_REVISION: ${{ github.sha }}
+      - name: Verify console browser flows
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          npm run test:browser
       - name: Check the published catalog, API contract, and console manifest
         run: |
           cmp ../catalog/artcraft-v1.json dist/catalog/artcraft-v1.json

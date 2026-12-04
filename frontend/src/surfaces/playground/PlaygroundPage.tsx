@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { ArrowDown, ArrowUpRight, AudioLines, Box, Clapperboard, FlaskConical, Image, LoaderCircle, Play, Terminal } from "lucide-react";
-import { Badge, Button, Card, Container, Input, Select, Textarea } from "@/components/ui";
+import { Badge, Button, Card, Input, Select, Textarea } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { MODEL_BY_SLUG } from "@/lib/catalog";
 import { isGatewayEndpointUnavailable, withProject, type ProjectScope } from "@/lib/gateway";
@@ -13,7 +13,8 @@ import { QuoteExpiry, useQuoteExpired } from "@/surfaces/comparison/QuoteExpiry"
 import { ReceiptRecovery } from "@/surfaces/comparison/ReceiptRecovery";
 import { parseClientReference, type ImageEditSource } from "@/surfaces/comparison/modelSubmission";
 import { useModelSubmission } from "@/surfaces/comparison/useModelSubmission";
-import { ProjectPicker, ProjectStatus, useProject } from "@/surfaces/projects/ProjectScope";
+import { WorkspaceHeader } from "@/surfaces/dashboard/WorkspacePage";
+import { ProjectStatus, useProject } from "@/surfaces/projects/ProjectScope";
 import { consumerProviderApi, fundingLabel, useConsumerCredits, useConsumerProviders, type FundingSelection, type ProviderConnection } from "@/surfaces/providers/consumerApi";
 import { defaultImageAspectRatio, modelChoices, modelPresets, modalityNames, presetLabels, type Modality, type ModelChoice } from "@/surfaces/requests/modelOptions";
 import { RequestWaterfall } from "@/surfaces/requests/RequestWaterfall";
@@ -47,14 +48,8 @@ export default function PlaygroundPage() {
   }, []);
 
   return (
-    <Container className={user ? "space-y-5 px-0 sm:px-0" : "space-y-5 pb-14 pt-7 sm:pt-9"}>
-      <header className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-4">
-        <div>
-          <h1 className="font-display text-4xl font-extrabold tracking-tighter sm:text-5xl">Playground</h1>
-          <p className="mt-2 text-sm text-muted sm:text-base">Run a model and follow the request live.</p>
-        </div>
-        {current ? <ProjectComparisonLink /> : <ComparisonLink />}
-      </header>
+    <div className={user ? "mx-auto max-w-7xl space-y-5" : "container-page space-y-5 pb-14 pt-7 sm:pt-9"}>
+      <WorkspaceHeader title="Playground" actions={current ? <ProjectComparisonLink /> : <ComparisonLink />} />
       {current && user ? <ScopedPlayground actor={user.id} /> : (
         <Card className="flex flex-wrap items-center justify-between gap-3 p-5">
           <p role={error ? "alert" : "status"} className="text-sm text-muted">
@@ -67,7 +62,7 @@ export default function PlaygroundPage() {
           {accountId && accounts.length > 0 && <Button variant="outline" size="sm" onClick={() => select(accounts[0].account_id)}>Use default organization</Button>}
         </Card>
       )}
-    </Container>
+    </div>
   );
 }
 
@@ -112,9 +107,8 @@ function ScopedPlayground({ actor }: { actor: string }) {
 
 function PlaygroundInputHeader() {
   return (
-    <div className="flex min-h-15 items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-6">
+    <div className="flex min-h-15 items-center border-b border-border px-4 py-3 sm:px-6">
       <h2 className="flex shrink-0 items-center gap-2 text-lg font-semibold"><FlaskConical className="h-4 w-4 text-brand" aria-hidden /> Input</h2>
-      <ProjectPicker compact />
     </div>
   );
 }

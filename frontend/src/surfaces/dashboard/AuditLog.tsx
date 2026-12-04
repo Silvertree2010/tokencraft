@@ -4,6 +4,7 @@ import { UserAvatar } from "@/components/UserAvatar";
 import { api, type ApiAccount, type ApiAccountUser, type ApiMember, type AuditItem, type AuditPage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useOrg } from "@/lib/org";
+import { WorkspaceHeader } from "./WorkspacePage";
 
 const auditReadTimeoutMs = 15_000;
 type Tab = "mine" | "org" | "members";
@@ -75,13 +76,8 @@ function AuditWorkspace({ account }: { account: ApiAccount | null }) {
   ];
 
   return (
-    <div className="max-w-3xl space-y-6">
-      <div>
-        <h1 className="font-display text-3xl font-bold tracking-tight">Audit log</h1>
-        <p className="mt-1 text-muted">
-          Your account activity{isOrgAdmin && account ? ` — and ${account.name ?? "your organization"}'s` : ""}.
-        </p>
-      </div>
+    <div className="mx-auto max-w-7xl space-y-5">
+      <WorkspaceHeader title="Audit log" />
 
       {tabs.length > 1 && (
         <ToggleChips look="segmented" label="Audit activity" value={tab} onValueChange={setTab}

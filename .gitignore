@@ -18,3 +18,4 @@ dist
 .tokencraft-workflows/
 practice/
 /native-packages/
+/frontend/test-results/

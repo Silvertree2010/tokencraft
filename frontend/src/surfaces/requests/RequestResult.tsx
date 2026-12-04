@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ArtifactButton } from "@/components/ArtifactButton";
 import { ArtifactImagePreview } from "@/components/ArtifactImagePreview";
 import { Button } from "@/components/ui";
@@ -9,8 +9,8 @@ import { comparisonApi, errorMessage, type ProviderAudio, type ProviderResult, t
 
 const RESULT_READ_TIMEOUT_MS = 10_000;
 
-export function RequestResult({ scope, id, expiresAt, autoLoad = false }: {
-  scope: ProjectScope; id: string; expiresAt: string; autoLoad?: boolean;
+export function RequestResult({ scope, id, expiresAt, autoLoad = false, expiredFallback }: {
+  scope: ProjectScope; id: string; expiresAt: string; autoLoad?: boolean; expiredFallback?: ReactNode;
 }) {
   const { account_id, project_id } = scope;
   const [read, setRead] = useState<{ deadline: number; result?: ProviderResult["result"] }>();
@@ -52,7 +52,7 @@ export function RequestResult({ scope, id, expiresAt, autoLoad = false }: {
     return () => controller.abort();
   }, [account_id, project_id, id, expiresAt, enabled, expired, revision]);
 
-  if (expired) return <p role="status" className="text-sm text-muted">
+  if (expired) return expiredFallback ?? <p role="status" className="text-sm text-muted">
     {deadline ? "The stored result has expired." : "The stored result is unavailable."}
   </p>;
   const result = enabled ? read?.result : undefined;

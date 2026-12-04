@@ -1,23 +1,10 @@
-import { Link, NavLink, Outlet, useLocation, useMatch } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import {
-  BarChart3,
-  Building2,
-  CreditCard,
-  Folder,
-  KeyRound,
-  LayoutDashboard,
-  ListTree,
-  LogOut,
-  Plug,
-  ScrollText,
-  Shield,
-  Settings as SettingsIcon,
-  ShieldCheck,
-  Sparkles,
-  Workflow,
+  BarChart3, BookOpen, Boxes, Building2, CreditCard, Folder, KeyRound, LayoutDashboard, ListTree,
+  LogOut, Mail, Menu as MenuIcon, Plug, ScrollText, Settings, Shield, Sparkles, Workflow,
 } from "lucide-react";
 import { ApiStatusBanner } from "@/components/ApiStatusBanner";
-import { Badge, Logo, ThemeToggle, Select } from "@/components/ui";
+import { Logo, Menu, MenuItem, MenuSeparator, ThemeToggle, Select, iconButton } from "@/components/ui";
 import { UserAvatar } from "@/components/UserAvatar";
 import { accountDisplayName } from "@/lib/api";
 import { CommerceProvider, useCommerce } from "@/lib/commerce";
@@ -27,42 +14,34 @@ import { cn } from "@/lib/cn";
 import { gatewayEnabled, withProject } from "@/lib/gateway";
 import { ProjectPicker, ProjectProvider, useProject } from "@/surfaces/projects/ProjectScope";
 
-const projectPages = new Set(["/usage", "/requests", "/projects", "/workflows", "/billing"]);
+const projectPages = new Set(["/usage", "/requests", "/projects", "/workflows", "/billing", "/playground", "/routing"]);
+const navHeading = "px-3 pb-1 font-mono text-[0.65rem] font-semibold tracking-wider text-muted uppercase";
+const navItem = "flex min-h-9 items-center gap-2.5 px-3 py-1.5 text-sm font-medium text-muted hover:bg-hover hover:text-fg aria-[current=page]:bg-brand/10 aria-[current=page]:font-semibold aria-[current=page]:text-brand";
+type WorkspaceGroup = { label: string; links: { to: string; label: string; icon: typeof Folder; end?: boolean }[] };
 
-/** Account-scoped pages — hrefs are built via `withScope` so multi-org users keep the
- * `/dashboard/{account_id}/…` prefix as they navigate. User Settings is user-scoped and
- * rendered separately with a fixed URL. */
-const NAV = [
-  gatewayEnabled ? { rest: "/usage", label: "Usage", icon: BarChart3 } : { rest: "", label: "Overview", icon: LayoutDashboard, end: true },
-  { rest: "/requests", label: "Requests", icon: ListTree },
-  ...(gatewayEnabled ? [
-    { rest: "/projects", label: "Projects", icon: Folder },
-    { rest: "/workflows", label: "Workflows", icon: Workflow },
-    { rest: "/providers", label: "Providers", icon: Plug },
-  ] : []),
-  { rest: "/keys", label: "API keys", icon: KeyRound },
-  { rest: "/organization", label: "Organization", icon: Building2 },
-  { rest: "/audit", label: "Audit log", icon: ScrollText },
-];
-
-/** Scope switcher for users who belong to multiple organizations. */
 function OrgSwitcher() {
   const { accounts, current, select } = useOrg();
-  if (accounts.length === 0) return null;
+  if (!accounts.length) return null;
   if (current && accounts.length === 1) {
-    return <span className="truncate font-display font-semibold">{accountDisplayName(current)}</span>;
+    const name = accountDisplayName(current);
+    return (
+      <span title={name} className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+        <Building2 className="size-4 shrink-0 text-muted" aria-hidden />
+        <span className="truncate">{name}</span>
+      </span>
+    );
   }
   return (
     <Select
       aria-label="Organization"
       value={current?.account_id ?? ""}
-      onValueChange={(value) => select(value)}
-      className="h-9 min-w-0 max-w-full rounded-lg border border-border bg-surface px-2 font-display text-sm font-semibold text-fg outline-hidden focus:border-brand"
+      onValueChange={select}
+      className="min-h-9 bg-surface font-semibold"
     >
       {!current && <option value="" disabled>Choose an organization</option>}
-      {accounts.map((a) => (
-        <option key={a.account_id} value={a.account_id}>
-          {accountDisplayName(a)} ({a.role})
+      {accounts.map((account) => (
+        <option key={account.account_id} value={account.account_id}>
+          {accountDisplayName(account)}
         </option>
       ))}
     </Select>
@@ -88,102 +67,63 @@ function DashboardProjectScope({ accountInQuery }: { accountInQuery: boolean }) 
   );
 }
 
-const navLinkClass = ({ isActive }: { isActive: boolean }) =>
-  cn(
-    "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition",
-    isActive ? "bg-brand/12 text-brand" : "text-muted hover:bg-surface2 hover:text-fg",
-  );
-
 function DashboardShell({ accountInQuery }: { accountInQuery: boolean }) {
-  const { user, logout } = useAuth();
-  const { current, error, loading, reload, withScope } = useOrg();
-  const { project } = useProject();
-  const { pathname, search, hash } = useLocation();
-  const playground = useMatch("/playground") ? pathname + search + hash : withProject("/playground", project?.id, current?.account_id);
-  const page = "/" + pathname.replace(/^\/dashboard(?:\/acct_[A-Za-z0-9]+)?\/?/i, "").split("/")[0].toLowerCase();
-  const showProjectPicker = gatewayEnabled && projectPages.has(page);
+  const { user } = useAuth();
+  const { current, error, loading, reload } = useOrg();
+  const { projects, loading: projectsLoading } = useProject();
+  const { pathname } = useLocation();
+  const relativePath = pathname.replace(/^\/dashboard(?:\/acct_[A-Za-z0-9]+)?(?=\/|$)/i, "").toLowerCase();
+  const page = "/" + relativePath.split("/")[1];
+  const showProjectPicker = gatewayEnabled && projectPages.has(page)
+    && !/^\/requests\/generation\/?$/.test(relativePath) && (projects.length > 0 || projectsLoading);
   const showWorkspaceStatus = !accountInQuery && page !== "/user" && !current && (loading || Boolean(error));
   const showWorkspaceError = error && page !== "/user" && (showWorkspaceStatus || current);
 
-  // RequireAuth guarantees a user before this renders; the guard is just for type-safety.
   if (!user) return null;
 
   return (
-    <div className="min-h-screen bg-bg text-fg">
+    <div className="min-h-dvh bg-bg text-fg sm:[--workspace-top:3.5rem]">
+      <a href="#workspace-content" className="sr-only z-70 bg-surface px-3 py-2 text-brand focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
+        onClick={(event) => {
+          const content = document.getElementById("workspace-content");
+          if (!content) return;
+          event.preventDefault();
+          content.focus({ preventScroll: true });
+          content.scrollIntoView({ block: "start" });
+        }}>Skip to content</a>
       <div className="flex">
-        {/* ── Sidebar ── */}
-        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-border bg-surface/40 lg:flex">
-          <div className="px-5 py-5">
+        <aside className="sticky top-0 hidden h-dvh w-52 shrink-0 flex-col border-r border-border bg-surface lg:flex">
+          <div className="flex h-14 shrink-0 items-center border-b border-border px-4">
             <Logo />
           </div>
-          {showProjectPicker && <div className="px-5 pb-4"><ProjectPicker /></div>}
-          <nav aria-label="Workspace sidebar" className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3">
+          <nav aria-label="Workspace navigation" className="min-h-0 flex-1 overflow-y-auto px-2 py-4">
             <WorkspaceLinks />
-            <NavLink to="/dashboard/user/settings" className={navLinkClass}>
-              <SettingsIcon className="h-4 w-4" />
-              User Settings
-            </NavLink>
-            <NavLink
-              to={gatewayEnabled ? playground : "/models"}
-              end
-              className={(state) => cn("mt-2", navLinkClass(state))}
-            >
-              <Sparkles className="h-4 w-4" aria-hidden />
-              Playground
-            </NavLink>
           </nav>
-
         </aside>
 
-        {/* ── Main ── */}
         <div className="flex min-w-0 flex-1 flex-col">
           <ApiStatusBanner />
-          <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-border bg-bg/80 px-5 backdrop-blur-sm sm:px-8">
-            <div className="flex min-w-0 items-center gap-3">
-              <OrgSwitcher />
-              {!user.email_verified && (
-                <Link
-                  to="/dashboard/user/settings#email-verification"
-                  className="hidden shrink-0 rounded-sm focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand md:inline-block"
-                >
-                  <Badge tone="amber" className="hover:underline">Email unverified</Badge>
-                </Link>
-              )}
+          <header className="z-30 flex min-h-14 flex-wrap items-center gap-x-3 border-b border-border bg-bg px-4 sm:sticky sm:top-0 sm:flex-nowrap sm:px-6">
+            <div className="lg:hidden">
+              <Menu align="start" className="max-h-[var(--available-height)] w-64 overflow-y-auto"
+                trigger={<button type="button" aria-label="Workspace navigation" className={iconButton}><MenuIcon className="size-4" aria-hidden /></button>}>
+                <WorkspaceLinks mobile />
+              </Menu>
             </div>
-            <div className="flex shrink-0 items-center gap-3">
-              {user.is_staff && <Link to="/admin" aria-label="Operator admin" title="Operator admin"
-                className="rounded-lg p-2 text-muted hover:bg-surface2 hover:text-fg focus-visible:outline-brand">
-                <Shield className="h-4 w-4" aria-hidden />
-              </Link>}
+            <div className="min-w-0 flex-1 sm:max-w-64"><OrgSwitcher /></div>
+            {showProjectPicker && (
+              <div className="order-last flex min-w-0 basis-full items-center gap-2 border-t border-border py-2 sm:order-none sm:max-w-72 sm:basis-auto sm:border-t-0 sm:border-l sm:py-0 sm:pl-3">
+                <span className="shrink-0 text-xs font-medium text-muted" aria-hidden>Project</span>
+                <div className="min-w-0 flex-1"><ProjectPicker compact /></div>
+              </div>
+            )}
+            <div className="ml-auto flex h-13 shrink-0 items-center gap-2">
               <ThemeToggle />
-              <Link to="/dashboard/user/settings" className="flex items-center gap-2">
-                <span className="hidden text-right sm:block">
-                  <span className="block text-sm font-medium leading-tight">{user.display_name ?? "—"}</span>
-                  <span className="block text-xs text-muted">{user.email}</span>
-                </span>
-                <UserAvatar user={user} className="h-9 w-9 text-sm" />
-              </Link>
-              <button
-                onClick={() => void logout("/")}
-                title="Sign out"
-                className="rounded-lg p-2 text-muted transition hover:bg-surface2 hover:text-fg"
-              >
-                <LogOut className="h-4 w-4" />
-              </button>
+              <WorkspaceAccountMenu />
             </div>
           </header>
-          <div className="flex items-center border-b border-border lg:hidden">
-            <nav aria-label="Workspace navigation" className="flex min-w-0 flex-1 gap-2 overflow-x-auto px-3 py-2 [&>a]:shrink-0">
-              <WorkspaceLinks />
-              <NavLink to={gatewayEnabled ? playground : "/models"} end className={navLinkClass}>
-                <Sparkles className="h-4 w-4" aria-hidden />
-                Playground
-              </NavLink>
-            </nav>
-            {showProjectPicker && <div className="shrink-0 pr-3"><ProjectPicker compact /></div>}
-          </div>
-          <main className="min-w-0 flex-1 px-5 py-8 sm:px-8">
-            {showWorkspaceError && <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-sm">
+          <main id="workspace-content" tabIndex={-1} className="min-w-0 flex-1 scroll-mt-(--workspace-top) px-4 py-6 sm:px-6 sm:py-8 xl:px-8">
+            {showWorkspaceError && <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 border border-rose-500/30 bg-rose-500/10 p-3 text-sm">
               <p role="alert">{error}</p>
               <button type="button" className="font-medium underline" onClick={() => void reload()}>Reload organizations</button>
             </div>}
@@ -197,17 +137,94 @@ function DashboardShell({ accountInQuery }: { accountInQuery: boolean }) {
   );
 }
 
-function WorkspaceLinks() {
-  const { withScope } = useOrg();
+function WorkspaceLinks({ mobile = false }: { mobile?: boolean }) {
+  const { current, withScope } = useOrg();
   const { project } = useProject();
+  const { pathname, search, hash } = useLocation();
   const commerce = useCommerce();
-  const links = commerce?.managed_credits
-    ? [...NAV, { rest: "/billing", label: "Billing", icon: CreditCard }]
-    : NAV;
-  return links.map(({ rest, label, icon: Icon, end }) => (
-    <NavLink key={rest} to={withProject(withScope(rest), projectPages.has(rest) ? project?.id : undefined)} end={end} className={navLinkClass}>
-      <Icon className="h-4 w-4" aria-hidden />
-      {label}
-    </NavLink>
+  const scoped = (path: string) => withProject(withScope(path), project?.id);
+  const playground = pathname === "/playground" ? pathname + search + hash : withProject("/playground", project?.id, current?.account_id);
+  const groups: WorkspaceGroup[] = [
+    ...(gatewayEnabled ? [{
+      label: "Build",
+      links: [
+        { to: playground, label: "Playground", icon: Sparkles },
+        { to: scoped("/workflows"), label: "Workflows", icon: Workflow },
+      ],
+    }] : []),
+    {
+      label: "Monitor",
+      links: [
+        ...(!gatewayEnabled ? [{ to: withScope(""), label: "Overview", icon: LayoutDashboard, end: true }] : []),
+        { to: scoped("/requests"), label: "Requests", icon: ListTree },
+        ...(gatewayEnabled ? [{ to: scoped("/usage"), label: "Usage", icon: BarChart3 }] : []),
+        { to: scoped("/audit"), label: "Audit log", icon: ScrollText },
+      ],
+    },
+    {
+      label: "Manage",
+      links: [
+        ...(gatewayEnabled ? [
+          { to: scoped("/projects"), label: "Projects", icon: Folder },
+          { to: scoped("/providers"), label: "Providers", icon: Plug },
+        ] : []),
+        { to: scoped("/keys"), label: "API keys", icon: KeyRound },
+        { to: scoped("/organization"), label: "Organization", icon: Building2 },
+        ...(commerce?.managed_credits ? [{ to: scoped("/billing"), label: "Billing", icon: CreditCard }] : []),
+      ],
+    },
+    {
+      label: "Reference",
+      links: [
+        { to: "/models", label: "Model catalog", icon: Boxes },
+        { to: "/docs", label: "API docs", icon: BookOpen },
+      ],
+    },
+  ];
+
+  return groups.map(({ label, links }, index) => (
+    <div key={label} role="group" aria-label={label} className={cn(index > 0 && (mobile ? "mt-1 border-t border-border pt-1" : "mt-4"))}>
+      <p className={navHeading} aria-hidden>{label}</p>
+      {links.map(({ to, icon: Icon, end, label: name }) => {
+        const content = <><Icon className="size-4 shrink-0" aria-hidden />{name}</>;
+        return mobile
+          ? <MenuItem key={name} className="min-h-9 font-medium aria-[current=page]:text-brand data-highlighted:aria-[current=page]:text-bg" render={<NavLink to={to} end={end} />}>{content}</MenuItem>
+          : <NavLink key={name} to={to} end={end} className={navItem}>{content}</NavLink>;
+      })}
+    </div>
   ));
+}
+
+function WorkspaceAccountMenu() {
+  const { user, logout } = useAuth();
+  if (!user) return null;
+
+  return (
+    <Menu className="w-64" trigger={
+      <button type="button" aria-label="Account menu" className={cn(iconButton, "relative size-9 border-transparent")}
+        title={user.email_verified ? "Account menu" : "Account menu · Verify email"}>
+        <UserAvatar user={user} className="size-7 text-xs" />
+        {!user.email_verified && <span className="absolute right-0.5 top-0.5 size-2 rounded-full bg-amber-500 ring-2 ring-bg" aria-hidden />}
+      </button>
+    }>
+      <div className="px-2 py-2">
+        {user.display_name && <p className="truncate text-sm font-semibold">{user.display_name}</p>}
+        <p className="truncate text-xs text-muted">{user.email}</p>
+      </div>
+      <MenuSeparator />
+      {!user.email_verified && <MenuItem render={<Link to="/dashboard/user/settings#email-verification" />} className="text-amber-700 dark:text-amber-300 data-highlighted:text-bg">
+        <Mail className="size-4" aria-hidden /> Verify email
+      </MenuItem>}
+      <MenuItem render={<Link to="/dashboard/user/settings" />}>
+        <Settings className="size-4" aria-hidden /> User settings
+      </MenuItem>
+      {user.is_staff && <MenuItem render={<Link to="/admin" />}>
+        <Shield className="size-4" aria-hidden /> Operator admin
+      </MenuItem>}
+      <MenuSeparator />
+      <MenuItem onClick={() => void logout("/")}>
+        <LogOut className="size-4" aria-hidden /> Sign out
+      </MenuItem>
+    </Menu>
+  );
 }

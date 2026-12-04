@@ -56,7 +56,7 @@
 
 .tc-request-quick-view:hover,
 .tc-request-filter-chip:hover {
-  background: hsl(var(--surface2));
+  background: hsl(var(--surface-2));
   color: hsl(var(--fg));
 }
 
@@ -110,7 +110,7 @@
 
 .tc-requests-table tbody tr:hover,
 .tc-requests-table tbody tr:focus-within {
-  background: hsl(var(--surface2) / 0.55);
+  background: hsl(var(--surface-2) / 0.55);
 }
 
 .tc-requests-table tr[data-selected="true"] {
@@ -158,7 +158,7 @@
   }
   .tc-requests-workspace[data-trace="true"] .tc-requests-history {
     position: sticky;
-    top: 1rem;
+    top: calc(var(--workspace-top, 0px) + 1rem);
   }
   .tc-requests-workspace[data-trace="true"] .tc-requests-results {
     max-height: 52vh;
@@ -198,4 +198,8 @@
   .tc-requests-table th,
   .tc-requests-table td { padding-inline: 0.5rem; }
   .tc-requests-row-title > svg { display: none; }
+}
+
+@media (pointer: coarse) {
+  .tc-request-quick-view, .tc-request-filter-chip { min-height: 2rem; }
 }

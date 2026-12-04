@@ -9,6 +9,7 @@ import { diagnosticNames, shiftDate, validDate } from "./historyDiagnostics";
 import type { useRequestHistory } from "./useRequestHistory";
 import { RequestHistoryError } from "./RequestHistoryError";
 import { RequestFilterChat } from "./RequestFilterChat";
+import { catalogModelName } from "./modelOptions";
 import "./requests-workspace.css";
 
 const shortTime = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -72,6 +73,7 @@ export function RequestsWorkspace({
   const historyScroll = useRef<number | null>(null);
   const previousRequest = useRef<string | null>(null);
   const chips = filterChips(filters);
+  const paginated = page > 1 || Boolean(history?.next_after);
 
   useLayoutEffect(() => {
     setCopyStatus("");
@@ -207,7 +209,7 @@ export function RequestsWorkspace({
                         <button type="button" data-request-id={item.id} aria-current={item.id === requestId || undefined}
                           className="tc-requests-row-title" onClick={() => open(item.id)}>
                           <span className="min-w-0">
-                            <span className="block truncate font-semibold" title={item.model}>{item.model}</span>
+                            <span className="block truncate font-semibold" title={item.model}>{catalogModelName(item.model) ?? item.model}</span>
                             <span className="tc-requests-wide block truncate text-xs text-muted">
                               {[item.app_ref && `App ${item.app_ref}`, item.client_ref && `Client ${item.client_ref}`, item.api_key_ref && `Key ${item.api_key_ref}`].filter(Boolean).join(" · ")}
                             </span>
@@ -232,20 +234,21 @@ export function RequestsWorkspace({
             ) : !error && <div className="px-4 py-8 text-center text-sm">
               <p role="status">{loading ? "Loading history…"
                 : chips.length ? "No matching requests" : "No requests yet"}</p>
-              {!loading && chips.length > 0 && <p className="mt-1 text-xs text-muted">
-                Adjust or clear the filters to widen your search.
-              </p>}
+              {!loading && chips.length > 0 && <button type="button" onClick={() => onApply({})}
+                className="mt-2 text-sm font-medium text-brand hover:underline">Reset filters</button>}
             </div>}
           </div>
-          <footer className="tc-requests-footer">
+          {(rows.length > 0 || paginated) && <footer className="tc-requests-footer">
             <p className="mr-auto text-xs text-muted" aria-live="polite">
-              {history ? `Page ${page} · ${rows.length} shown${loading ? " · Updating…" : ""}` : null}
+              {history ? `${paginated ? `Page ${page} · ` : ""}${rows.length} shown${loading ? " · Updating…" : ""}` : null}
             </p>
-            <Button size="sm" type="button" variant="ghost" disabled={!hasNewer} onClick={requestHistory.newer}
-              aria-label="Newer requests" title="Newer requests" className="px-2"><ChevronLeft className="h-4 w-4" aria-hidden /></Button>
-            <Button size="sm" type="button" variant="ghost" disabled={!hasOlder} onClick={requestHistory.older}
-              aria-label="Older requests" title="Older requests">Older <ChevronRight className="h-4 w-4" aria-hidden /></Button>
-          </footer>
+            {paginated && <>
+              <Button size="sm" type="button" variant="ghost" disabled={!hasNewer} onClick={requestHistory.newer}
+                aria-label="Newer requests" title="Newer requests" className="px-2"><ChevronLeft className="h-4 w-4" aria-hidden /></Button>
+              <Button size="sm" type="button" variant="ghost" disabled={!hasOlder} onClick={requestHistory.older}
+                aria-label="Older requests" title="Older requests">Older <ChevronRight className="h-4 w-4" aria-hidden /></Button>
+            </>}
+          </footer>}
         </Card>
       </section>
       {requestId && (

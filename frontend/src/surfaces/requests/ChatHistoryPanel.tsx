@@ -64,8 +64,8 @@ function accessChanged(error: unknown) {
   return error instanceof ApiError && [401, 403, 404].includes(error.status);
 }
 
-export function ChatHistoryPanel({ scope, id, status, fallback }: {
-  scope: ProjectScope; id: string; status: string; fallback: ReactNode;
+export function ChatHistoryPanel({ scope, id, status, fallback, outputOnly = false }: {
+  scope: ProjectScope; id: string; status: string; fallback: ReactNode; outputOnly?: boolean;
 }) {
   const heading = useId();
   const revealed = useId();
@@ -272,22 +272,23 @@ export function ChatHistoryPanel({ scope, id, status, fallback }: {
   }
 
   if (metadata === null) return fallback;
-  if (!metadata) return loadError ? (
+  if (!metadata && loadError) return (
     <div className="flex flex-wrap items-center gap-2">
       <p role="alert" className="text-sm text-rose-600 dark:text-rose-300">{loadError}</p>
       <Button type="button" variant="outline" size="sm" onClick={reload}>Retry history</Button>
     </div>
-  ) : null;
+  );
+  if (!metadata) return outputOnly ? <p role="status" className="text-sm text-muted">Checking retained output…</p> : null;
   const canRead = readable && cutoff > Date.now();
   const observedDeadline = Number.isFinite(cutoff) && cutoff !== 0 ? new Date(cutoff).toISOString() : null;
   const archiveAt = (phase === "available" && observedDeadline) || metadata.archive_at;
   const expiresAt = (phase === "archived" && observedDeadline) || metadata.expires_at;
 
-  const label = metadata.media ? "media" : "chat";
+  const label = outputOnly ? "output" : metadata.media ? "media" : "chat";
   return (
     <section aria-labelledby={heading} className="min-w-0 space-y-3 rounded-xl border border-border p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 id={heading} className="text-sm font-semibold">{metadata.media ? "Media history" : "Chat history"}</h3>
+        <h3 id={heading} className="text-sm font-semibold">{outputOnly ? "Retained output" : metadata.media ? "Media history" : "Chat history"}</h3>
         <p role="status" className="text-xs text-muted">{phaseLabels[metadata.phase]}</p>
       </div>
       <dl className="grid gap-2 text-xs sm:grid-cols-2">
@@ -309,13 +310,14 @@ export function ChatHistoryPanel({ scope, id, status, fallback }: {
       </Button>}
       {revealError && <p role="alert" className="text-sm text-rose-600 dark:text-rose-300">{revealError}</p>}
       <div id={revealed} hidden={!canRead || !content} className="space-y-3">
-        {canRead && content?.input?.messages?.map((message, index) => (
+        {!outputOnly && canRead && content?.input?.messages?.map((message, index) => (
           <ChatText key={index} label={message.role} text={message.content} />
         ))}
-        {canRead && content?.input?.prompt && <ChatText label="Prompt" text={content.input.prompt} />}
+        {!outputOnly && canRead && content?.input?.prompt && <ChatText label="Prompt" text={content.input.prompt} />}
         {canRead && content?.result && ("text" in content.result
           ? <ChatText label="Result" text={content.result.text} />
           : <MediaDownloads result={content.result} scope={scope} id={id} archived={phase === "archived"} />)}
+        {outputOnly && canRead && content && !content.result && fallback}
       </div>
     </section>
   );

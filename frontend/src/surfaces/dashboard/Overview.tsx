@@ -4,6 +4,7 @@ import { Badge, Card, buttonClass } from "@/components/ui";
 import { RequestRow } from "./RequestBits";
 import { BALANCE, REQUESTS, USAGE_14D, END_USERS } from "@/lib/mock-api";
 import { useOrg } from "@/lib/org";
+import { WorkspaceHeader } from "./WorkspacePage";
 
 export default function Overview() {
   const { withScope } = useOrg();
@@ -13,10 +14,7 @@ export default function Overview() {
 
   return (
     <div className="space-y-8">
-      <div>
-        <h1 className="font-display text-3xl font-bold tracking-tight">Overview</h1>
-        <p className="mt-1 text-muted">Usage across everything that transited your account in the last 14 days.</p>
-      </div>
+      <WorkspaceHeader title="Overview" />
 
       {/* ── Stat cards ── */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -33,7 +31,7 @@ export default function Overview() {
             <h2 className="font-display font-semibold">Daily spend</h2>
             <p className="text-sm text-muted">Last 14 days · USD</p>
           </div>
-          <Badge tone="green">Live</Badge>
+          <Badge>Fixture data</Badge>
         </div>
         <div className="flex h-48 items-end gap-2">
           {USAGE_14D.map((d) => (
@@ -58,7 +56,6 @@ export default function Overview() {
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
           <div>
             <h2 className="font-display font-semibold">Recent requests</h2>
-            <p className="text-sm text-muted">Everything that transited the account.</p>
           </div>
           <Link to={withScope("/requests")} className={buttonClass({ variant: "ghost", size: "sm" })}>
               View all <ArrowRight className="h-4 w-4" />
