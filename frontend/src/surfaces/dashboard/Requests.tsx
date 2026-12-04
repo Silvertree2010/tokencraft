@@ -5,75 +5,70 @@
  */
 
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
 import { Badge, Button, Card, Select } from "@/components/ui";
 import { BatchBadge } from "@/components/BatchBadge";
 import { OutputThumb } from "@/components/OutputThumb";
 import { OutputLightbox, sessionRequestLoader } from "@/components/OutputLightbox";
 import { useOrg } from "@/lib/org";
-import { api, type ApiJob } from "@/lib/api";
+import { api, ApiError, type ApiJob } from "@/lib/api";
 import { MODEL_BY_SLUG, MODELS } from "@/lib/catalog";
 import { gatewayEnabled } from "@/lib/gateway";
+import { WorkspaceHeader } from "./WorkspacePage";
 
 const LIVE_MODELS = MODELS.filter((m) => m.live);
 
 export default function Requests() {
-  const { current, loading: orgLoading, withScope } = useOrg();
-  const [model, setModel] = useState<string>("all");
+  const { current, loading } = useOrg();
+  if (loading) return <p role="status" className="text-sm text-muted">Loading organization…</p>;
+  if (!current) return <p className="text-sm text-muted">Choose an organization to view generation jobs.</p>;
+  return <GenerationJobs key={current.account_id} accountId={current.account_id} />;
+}
+
+function GenerationJobs({ accountId }: { accountId: string }) {
+  const [query, setQuery] = useState<{ model: string; after?: string; revision: number }>({ model: "all", revision: 0 });
   const [jobs, setJobs] = useState<ApiJob[]>([]);
   const [nextAfter, setNextAfter] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [nonce, setNonce] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const [selected, setSelected] = useState<{ job: ApiJob; index: number } | null>(null);
+  const { model, after } = query;
 
   useEffect(() => {
-    if (!current) return;
-    let dead = false;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
     setLoading(true);
-    api
-      .listJobs(current.account_id, model === "all" ? undefined : { model })
+    setError("");
+    api.listJobs(accountId, { model: query.model === "all" ? undefined : query.model, after: query.after }, signal)
       .then((page) => {
-        if (dead) return;
-        setJobs(page.jobs);
+        signal.throwIfAborted();
+        setJobs((previous) => query.after ? [...previous, ...page.jobs] : page.jobs);
         setNextAfter(page.next_after);
       })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-    return () => {
-      dead = true;
-    };
-  }, [current, model, nonce]);
-
-  const loadMore = async () => {
-    if (!current || !nextAfter) return;
-    setLoading(true);
-    try {
-      const page = await api.listJobs(current.account_id, {
-        after: nextAfter,
-        ...(model === "all" ? {} : { model }),
+      .catch((failure) => {
+        if (!controller.signal.aborted) setError(failure instanceof ApiError ? failure.message : "Couldn’t load generation jobs.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
       });
-      setJobs((j) => [...j, ...page.jobs]);
-      setNextAfter(page.next_after);
-    } finally {
-      setLoading(false);
-    }
-  };
+    return () => controller.abort();
+  }, [accountId, query]);
 
-  const totalEstimate = jobs.reduce((s, j) => s + j.estimated_micros, 0);
+  function refresh(nextModel: string) {
+    setJobs([]);
+    setNextAfter(null);
+    setLoading(true);
+    setQuery(({ revision }) => ({ model: nextModel, revision: revision + 1 }));
+  }
 
   return (
-    <div className="space-y-6">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="font-display text-3xl font-bold tracking-tight">{gatewayEnabled ? "Generation jobs" : "Requests"}</h1>
-          <p className="mt-1 text-muted">Inspect generation jobs from the playground, dashboard, and API.</p>
-        </div>
-        {gatewayEnabled && <Link to={withScope("/requests")} className="text-sm font-semibold text-brand hover:underline">Project requests</Link>}
-      </header>
+    <div className="space-y-4">
+      {gatewayEnabled
+        ? <div><h2 className="text-xl font-semibold">Generation jobs</h2><p className="text-sm text-muted">Generation jobs for the selected organization.</p></div>
+        : <WorkspaceHeader title="Requests" />}
 
       <div className="flex flex-wrap items-center gap-3">
-        <Select value={model} onValueChange={(value) => setModel(value)}>
+        <Select aria-label="Model" className="max-w-64" value={model} onValueChange={refresh}>
           <option value="all">All models</option>
           {LIVE_MODELS.map((m) => (
             <option key={m.slug} value={m.slug}>
@@ -81,25 +76,32 @@ export default function Requests() {
             </option>
           ))}
         </Select>
-        <Button variant="outline" size="sm" onClick={() => setNonce((n) => n + 1)} disabled={loading}>
-          <RefreshCw className="h-4 w-4" /> Refresh
+        <Button type="button" variant="outline" size="sm" onClick={() => refresh(model)} disabled={loading}>
+          <RefreshCw className="h-4 w-4" aria-hidden /> Refresh
         </Button>
         {jobs.length > 0 && (
           <span className="ml-auto text-sm text-muted">
-            {jobs.length} job{jobs.length === 1 ? "" : "s"} · est. ${(totalEstimate / 1_000_000).toFixed(4)}
+            {jobs.length} {jobs.length === 1 ? "job" : "jobs"} shown
           </span>
         )}
       </div>
 
       <Card className="overflow-hidden">
-        {orgLoading || (loading && jobs.length === 0) ? (
-          <p className="px-5 py-8 text-sm text-muted">Loading…</p>
+        {error && <div role="alert" className="flex flex-wrap items-center gap-3 border-b border-border p-4 text-sm">
+          <p className="text-rose-700 dark:text-rose-300">{error}</p>
+          <Button type="button" size="sm" variant="outline" onClick={() => {
+            setLoading(true);
+            setQuery(({ revision }) => ({ model, after, revision: revision + 1 }));
+          }}>Retry jobs</Button>
+        </div>}
+        {loading && jobs.length === 0 ? (
+          <p role="status" className="px-5 py-8 text-sm text-muted">Loading jobs…</p>
         ) : jobs.length === 0 ? (
-          <p className="px-5 py-8 text-sm text-muted">
-            No jobs yet. Run something in a model playground or hit the API — it lands here.
+          !error && <p role="status" className="px-5 py-8 text-sm text-muted">
+            {model === "all" ? "No generation jobs yet." : "No generation jobs for this model."}
           </p>
         ) : (
-          <div className="scrollbar-thin overflow-x-auto">
+          <div className="scrollbar-thin overflow-x-auto" role="region" aria-label="Generation jobs table" tabIndex={0}>
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border text-left text-xs text-muted">
@@ -170,21 +172,24 @@ export default function Requests() {
             </table>
           </div>
         )}
-        {nextAfter && (
+        {nextAfter && !error && (
           <div className="border-t border-border px-5 py-3">
-            <Button variant="outline" size="sm" onClick={() => void loadMore()} disabled={loading}>
+            <Button type="button" variant="outline" size="sm" onClick={() => {
+              setLoading(true);
+              setQuery((previous) => ({ ...previous, after: nextAfter }));
+            }} disabled={loading}>
               {loading ? "Loading…" : "Load more"}
             </Button>
           </div>
         )}
       </Card>
 
-      {selected && current && (
+      {selected && (
         <OutputLightbox
           job={selected.job}
           modelName={MODEL_BY_SLUG[selected.job.model]?.name ?? selected.job.model}
           initialIndex={selected.index}
-          loadRequest={sessionRequestLoader(current.account_id)}
+          loadRequest={sessionRequestLoader(accountId)}
           onClose={() => setSelected(null)}
         />
       )}

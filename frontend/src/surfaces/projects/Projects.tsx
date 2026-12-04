@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { Folder, Plus } from "lucide-react";
-import { Badge, Button, Input } from "@/components/ui";
-import { errorMessage } from "@/lib/gateway";
+import { Link, useLocation, useMatch } from "react-router-dom";
+import { Plus } from "lucide-react";
+import { Button, Input } from "@/components/ui";
+import { errorMessage, withProject, type ProjectScope } from "@/lib/gateway";
 import { useOrg } from "@/lib/org";
-import { projectsApi } from "./api";
+import { WorkspaceHeader, sectionLinkClass, sectionNavClass } from "@/surfaces/dashboard/WorkspacePage";
+import { projectsApi, type Project } from "./api";
 import { ProjectStatus, useProject } from "./ProjectScope";
 import { ProjectGrants } from "./ProjectGrants";
 import { ProjectCredentials } from "./ProjectCredentials";
@@ -13,73 +15,84 @@ import { ProjectClientBudgets } from "./ProjectClientBudgets";
 import { PolicyInfo, ProjectDisclosure } from "./ProjectDisclosure";
 import { ProjectProviderAccess } from "./providers/ProviderAccess";
 
-type ProjectView = "settings" | "keys" | "providers";
+const sections = [
+  { id: "keys", label: "API keys", path: "/projects/keys" },
+  { id: "routing", label: "Routing and access", path: "/projects/routing" },
+  { id: "providers", label: "Provider access", path: "/projects/providers" },
+] as const;
+type ProjectView = (typeof sections)[number]["id"];
 
-export default function Projects({ view = "settings" }: { view?: ProjectView }) {
+export default function Projects() {
   const { current } = useOrg();
   const { project, scope } = useProject();
-  const [routingVersion, setRoutingVersion] = useState(0);
   const canManage = current?.role === "owner" || current?.role === "admin";
-  const requestedSection = view === "keys" ? "project-keys" : view === "providers" ? "project-providers" : undefined;
-
-  useEffect(() => {
-    if (!requestedSection || !canManage || !project) return;
-    document.getElementById(requestedSection)?.scrollIntoView({ block: "start" });
-  }, [canManage, project, requestedSection]);
+  const { hash } = useLocation();
+  const match = useMatch("/dashboard/:accountId?/projects/:section");
+  const view = sections.find(({ id }) => id === match?.params.section?.toLowerCase())?.id
+    ?? (hash === "#project-controls" ? "routing" : hash === "#project-providers" ? "providers" : "keys");
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5">
-      <header className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-4">
-        <div className="min-w-0">
-          <p className="text-sm font-medium text-muted">Projects</p>
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2">
-            {project && <Folder className="h-6 w-6 shrink-0 text-brand sm:h-7 sm:w-7" aria-hidden />}
-            <h1 className="min-w-0 wrap-break-word font-display text-3xl font-bold tracking-tight sm:text-4xl">{project?.name ?? "Project settings"}</h1>
-            {project?.is_default && <Badge tone="brand">Default project</Badge>}
-          </div>
-        </div>
-        {canManage && <CreateProject key={current.account_id} accountId={current.account_id} />}
-      </header>
-
+    <div className="mx-auto max-w-7xl space-y-5">
+      <WorkspaceHeader title="Project settings"
+        actions={canManage && <CreateProject key={current.account_id} accountId={current.account_id} />} />
       {!project || !scope ? <ProjectStatus /> : !canManage ? (
         <p className="text-sm text-muted">Organization owners and admins can manage project settings.</p>
-      ) : (
-        <div className="space-y-4" key={`${scope.account_id}:${project.id}`}>
-          <nav aria-label="Project settings" className="flex flex-wrap gap-2 text-sm">
-            <a className="rounded-lg border border-border bg-surface px-3 py-1.5 font-medium hover:text-brand" href="#project-keys">API keys</a>
-            <a className="rounded-lg border border-border bg-surface px-3 py-1.5 font-medium hover:text-brand" href="#project-controls">Routing and access</a>
-            <a className="rounded-lg border border-border bg-surface px-3 py-1.5 font-medium hover:text-brand" href="#project-providers">Provider exclusions</a>
-          </nav>
+      ) : <ProjectSettings key={`${scope.account_id}:${project.id}`} project={project} scope={scope} view={view} />}
+    </div>
+  );
+}
 
-          <section id="project-keys" aria-labelledby="project-keys-title" className="min-w-0 scroll-mt-20 space-y-3 rounded-2xl border border-border bg-surface p-4 sm:p-5">
-            <h2 id="project-keys-title" className="font-display text-xl font-semibold">API keys</h2>
-            <ProjectCredentials scope={scope} isDefault={project.is_default} />
-          </section>
+function ProjectSettings({ view, scope, project }: { view: ProjectView; scope: ProjectScope; project: Project }) {
+  const { withScope } = useOrg();
+  const [routingVersion, setRoutingVersion] = useState(0);
+  // Keep visited sections mounted so switching sections preserves edits and one-time tokens.
+  const [visited, setVisited] = useState<ReadonlySet<ProjectView>>(() => new Set([view]));
+  useEffect(() => {
+    setVisited((sections) => sections.has(view) ? sections : new Set([...sections, view]));
+  }, [view]);
 
-          <section id="project-controls" aria-labelledby="project-controls-title" className="min-w-0 scroll-mt-20 space-y-3 rounded-2xl border border-border bg-surface p-4 sm:p-5">
-            <h2 id="project-controls-title" className="font-display text-xl font-semibold">Routing and access</h2>
-            <div className="space-y-2">
-              <ProjectDisclosure title="Routing policy" description="Provider allowlist, route preferences, and limits" defer>
-                <ProjectRouting key={routingVersion} scope={scope} />
-              </ProjectDisclosure>
-              <ProjectDisclosure title="Per-client spending" description="Monthly estimate caps by client" defer
-                help={<PolicyInfo title="per-client spending" topic="policy-spending-capacity">
-                  A matching client budget applies in addition to the project and organization monthly budgets.
-                </PolicyInfo>}>
-                <ProjectClientBudgets scope={scope} />
-              </ProjectDisclosure>
-              {!project.is_default && <ProjectDisclosure title="Project access" description="People with access to this project" defer>
-                <ProjectGrants scope={scope} />
-              </ProjectDisclosure>}
-              <ProjectDisclosure title="Delivery" description="Webhooks for requests and workflows" defer>
-                <ProjectWebhooks scope={scope} />
-              </ProjectDisclosure>
-            </div>
-          </section>
+  const panelClass = "min-w-0 scroll-mt-20 space-y-3 border border-border bg-surface p-4 sm:p-5";
 
-          <section id="project-providers" aria-labelledby="project-providers-title" className="min-w-0 scroll-mt-20 rounded-2xl border border-border bg-surface p-4 sm:p-5">
-            <ProjectProviderAccess scope={scope} onSaved={() => setRoutingVersion((value) => value + 1)} />
-          </section>
+  return (
+    <div className="space-y-4">
+      <nav aria-label="Project settings" className={sectionNavClass}>
+        {sections.map(({ id, path, label }) => <Link key={id} to={withProject(withScope(path), project.id)}
+          aria-current={view === id ? "page" : undefined} className={sectionLinkClass}>{label}</Link>)}
+      </nav>
+      {(view === "keys" || visited.has("keys")) && (
+        <section id="project-keys" hidden={view !== "keys"} aria-labelledby="project-keys-title" className={panelClass}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="project-keys-title" className="font-display text-xl font-semibold">Project API keys</h2>
+            <Link to={withProject(withScope("/keys"), project.id)} className="text-sm font-medium text-brand hover:underline">Organization API keys</Link>
+          </div>
+          <ProjectCredentials scope={scope} isDefault={project.is_default} />
+        </section>
+      )}
+      {(view === "routing" || visited.has("routing")) && (
+        <section id="project-controls" hidden={view !== "routing"} aria-labelledby="project-controls-title" className={panelClass}>
+          <h2 id="project-controls-title" className="font-display text-xl font-semibold">Routing and access</h2>
+          <div className="space-y-2">
+            <ProjectDisclosure title="Routing policy" description="Provider allowlist, route preferences, and limits" defer>
+              <ProjectRouting key={routingVersion} scope={scope} />
+            </ProjectDisclosure>
+            <ProjectDisclosure title="Per-client spending" description="Monthly estimate caps by client" defer
+              help={<PolicyInfo title="per-client spending" topic="policy-spending-capacity">
+                A matching client budget applies in addition to the project and organization monthly budgets.
+              </PolicyInfo>}>
+              <ProjectClientBudgets scope={scope} />
+            </ProjectDisclosure>
+            {!project.is_default && <ProjectDisclosure title="Project access" description="People with access to this project" defer>
+              <ProjectGrants scope={scope} />
+            </ProjectDisclosure>}
+            <ProjectDisclosure title="Delivery" description="Webhooks for requests and workflows" defer>
+              <ProjectWebhooks scope={scope} />
+            </ProjectDisclosure>
+          </div>
+        </section>
+      )}
+      {(view === "providers" || visited.has("providers")) && (
+        <div id="project-providers" hidden={view !== "providers"} className={panelClass}>
+          <ProjectProviderAccess scope={scope} onSaved={() => setRoutingVersion((value) => value + 1)} />
         </div>
       )}
     </div>
@@ -122,7 +135,7 @@ function CreateProject({ accountId }: { accountId: string }) {
       <Button type="button" variant="outline" aria-haspopup="dialog" aria-label="New project"
         className="shrink-0 rounded-md px-3" onClick={() => dialog.current?.showModal()}>
         <Plus className="h-4 w-4 text-brand" aria-hidden />
-        <span className="hidden min-[360px]:inline">New project</span>
+        New project
       </Button>
       <dialog ref={dialog} aria-labelledby={titleId}
         className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-sm overflow-y-auto rounded-xl border border-border bg-surface p-5 text-fg shadow-xl backdrop:bg-black/60 sm:p-6"

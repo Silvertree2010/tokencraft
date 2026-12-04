@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Compass, LayoutGrid, Rows3, Search, TrendingDown, TrendingUp, X } from "lucide-react";
 import { Badge, Button, Container, Input, Select, ToggleChips } from "@/components/ui";
@@ -13,6 +13,9 @@ import "./catalog.css";
 
 const MODALITIES = ["all", "image", "video", "3d", "world", "chat"] as const;
 const focusRing = "focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand";
+const defaultSort: SortKey = "newest";
+const catalogSorts = ["newest", "price_asc", "price_desc", "generations", "output", "value", "trending"] as const;
+const sampleSorts: readonly SortKey[] = ["generations", "output", "value", "trending"];
 
 function normalizeSearch(value: string) {
   return value.toLowerCase().replace(/[_\p{Pd}]+/gu, " ").trim();
@@ -21,12 +24,14 @@ function normalizeSearch(value: string) {
 export default function Catalog() {
   const location = useLocation();
   const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const activeModality = MODALITIES.find((modality) => modality === params.get("modality")) ?? "all";
-  const [query, setQuery] = useState("");
-  const [provider, setProvider] = useState<string>("all");
-  const [sort, setSort] = useState<SortKey>("generations");
-  const [view, setView] = useState<"grid" | "table">("grid");
+  const query = params.get("q") ?? "";
+  const provider = PROVIDERS.find((creator) => creator === params.get("creator")) ?? "all";
+  const sort = catalogSorts.find((key) => key === params.get("sort")) ?? defaultSort;
+  const view = params.get("view") === "table" ? "table" : "grid";
+  const filtered = Boolean(query.trim() || provider !== "all" || activeModality !== "all");
+  const sample = sampleSorts.includes(sort);
   const searchInput = useRef<HTMLInputElement>(null);
   const advisorButton = useRef<HTMLButtonElement>(null);
   const advisorOpen = location.hash === "#advisor";
@@ -58,11 +63,17 @@ export default function Catalog() {
     return () => window.removeEventListener("keydown", focusSearch);
   }, [advisorOpen]);
 
-  function setModality(modality: Modality | "all") {
+  function changeParams(values: Record<string, string>) {
     const next = new URLSearchParams(params);
-    if (modality === "all") next.delete("modality");
-    else next.set("modality", modality);
-    setParams(next, { replace: true });
+    Object.entries(values).forEach(([key, value]) => {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    });
+    navigate({ search: next.toString(), hash: location.hash }, { replace: true });
+  }
+
+  function setModality(modality: Modality | "all") {
+    changeParams({ modality: modality === "all" ? "" : modality });
   }
 
   function setAdvisorOpen(open: boolean) {
@@ -71,14 +82,13 @@ export default function Catalog() {
   }
 
   function clearSearch() {
-    setQuery("");
+    changeParams({ q: "" });
     searchInput.current?.focus();
   }
 
   function resetSearchAndFilters() {
-    setModality("all");
-    setProvider("all");
-    clearSearch();
+    changeParams({ modality: "", creator: "", q: "" });
+    searchInput.current?.focus();
   }
 
   const shortcut = /Macintosh/.test(navigator.userAgent) ? "⌘ K" : "Ctrl K";
@@ -86,12 +96,11 @@ export default function Catalog() {
   return (
     <>
       <section className="catalog-banner border-b border-border" aria-labelledby="catalog-title">
-        <Container className="pb-6 pt-7 sm:py-11">
+        <Container className="pb-5 pt-6 sm:py-8">
           <div className="motion-safe:animate-fade-up">
             <h1 id="catalog-title" className="font-display text-4xl font-extrabold tracking-tight sm:text-5xl">Model catalog</h1>
-            <p className="mt-2 text-sm leading-6 text-muted sm:text-base">Explore {MODELS.length} models and compare their capabilities and creators.</p>
             <Link to="/models/artcraft" className="mt-3 inline-block text-sm text-brand underline">ArtCraft models and pricing</Link>
-            <div className="mt-6 flex flex-col items-end gap-2.5 sm:flex-row sm:items-center sm:gap-3">
+            <div className="mt-4 flex flex-wrap items-center gap-2.5 sm:mt-5 sm:gap-3">
               <div role="search" className="group relative w-full min-w-0 flex-1">
                 <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-muted group-focus-within:text-brand motion-safe:transition-colors" aria-hidden="true" />
                 <Input
@@ -99,10 +108,10 @@ export default function Catalog() {
                   type="search"
                   aria-label="Search models"
                   aria-keyshortcuts="Control+K Meta+K"
-                  placeholder="Search name, creator, or capability"
+                  placeholder="Search models"
                   value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  className={cn("catalog-search-input h-14 bg-surface pl-12 text-base focus:border-brand/70 motion-reduce:transition-none sm:pr-20", query && "pr-12")}
+                  onChange={(event) => changeParams({ q: event.target.value })}
+                  className={cn("catalog-search-input h-11 bg-surface pl-12 text-base focus:border-brand/70 motion-reduce:transition-none", query ? "pr-12" : "sm:pr-20")}
                 />
                 {query ? (
                   <Button type="button" variant="ghost" aria-label="Clear search" onClick={clearSearch} className="absolute right-1.5 top-1/2 h-11 w-11 -translate-y-1/2 rounded-lg p-0 motion-reduce:transition-none">
@@ -118,12 +127,13 @@ export default function Catalog() {
                 ref={advisorButton}
                 type="button"
                 variant="outline"
+                aria-label="Model Advisor"
                 aria-haspopup="dialog"
                 onClick={() => setAdvisorOpen(true)}
-                className="group h-11 shrink-0 rounded-xl px-4 hover:bg-surface2/70 motion-reduce:transition-none"
+                className="group h-11 shrink-0 px-2.5 hover:bg-surface2/70 motion-reduce:transition-none sm:px-4"
               >
                 <Compass className="h-4 w-4 text-brand motion-safe:transition-transform motion-safe:group-hover:rotate-12" aria-hidden="true" />
-                Model Advisor
+                <span className="sm:hidden">Advisor</span><span className="hidden sm:inline">Model Advisor</span>
               </Button>
             </div>
           </div>
@@ -134,22 +144,27 @@ export default function Catalog() {
         <div className="flex flex-col gap-3 border-b border-border pb-4 lg:flex-row lg:items-center lg:justify-between">
           <ToggleChips label="Model categories" value={activeModality} onValueChange={setModality}
             items={MODALITIES.map((modality) => ({ value: modality, label: modality === "all" ? "All models" : MODALITY_LABEL[modality] }))} />
-          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] gap-2 sm:flex">
-            <Select aria-label="Model creator" value={provider} onValueChange={(value) => setProvider(value)} className="h-9 truncate rounded-lg bg-surface motion-reduce:transition-none">
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] gap-2 sm:grid-cols-[9rem_11rem]">
+            <Select aria-label="Model creator" value={provider} onValueChange={(value) => changeParams({ creator: value === "all" ? "" : value })} className="h-9 truncate bg-surface motion-reduce:transition-none">
               <option value="all">All creators</option>
               {PROVIDERS.map((creator) => <option key={creator} value={creator}>{creator}</option>)}
             </Select>
-            <Select aria-label="Rank by" value={sort} onValueChange={(value) => setSort(value as SortKey)} className="h-9 truncate rounded-lg bg-surface motion-reduce:transition-none">
-              {SORTS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
-            </Select>
+            <Select aria-label="Sort by" value={sort} onValueChange={(value) => changeParams({ sort: value === defaultSort ? "" : value })}
+              className="h-9 truncate bg-surface motion-reduce:transition-none" options={catalogSorts.map((key) => ({
+                value: key, label: SORTS.find((sort) => sort.key === key)?.label ?? key, detail: sampleSorts.includes(key) ? "Sample data" : undefined,
+              }))} />
           </div>
         </div>
 
-        <div className="flex min-h-16 items-center justify-between gap-3">
-          <p role="status" className="text-sm text-muted">
-            <span className="font-semibold tabular-nums text-fg">{ranked.length}</span> {ranked.length === 1 ? "model" : "models"}
-          </p>
-          <ToggleChips look="segmented" label="Catalog view" value={view} onValueChange={setView} items={[
+        <div className="flex min-h-16 flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <p role="status" className="text-sm text-muted">
+              <span className="font-semibold tabular-nums text-fg">{ranked.length}</span> {ranked.length === 1 ? "model" : "models"}
+              {sample && <span> · Sample usage data</span>}
+            </p>
+            {filtered && ranked.length > 0 && <button type="button" onClick={resetSearchAndFilters} className="text-sm text-brand hover:underline">Clear filters</button>}
+          </div>
+          <ToggleChips look="segmented" label="Catalog view" value={view} onValueChange={(value) => changeParams({ view: value === "grid" ? "" : value })} items={[
             { value: "grid", label: <><LayoutGrid className="h-4 w-4" aria-hidden /><span className="sr-only sm:not-sr-only">Grid</span></> },
             { value: "table", label: <><Rows3 className="h-4 w-4" aria-hidden /><span className="sr-only sm:not-sr-only">Table</span></> },
           ]} />
@@ -167,34 +182,31 @@ export default function Catalog() {
         ) : view === "grid" ? (
           <div className="grid gap-4 motion-safe:animate-fade-up sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {ranked.map((entry) => (
-              <ModelCard key={entry.model.slug} model={entry.model} rank={entry.rank} stats={entry.stats} metric={sortMetric(entry, sort)} />
+              <ModelCard key={entry.model.slug} model={entry.model} metric={sortMetric(entry, sort)} />
             ))}
           </div>
         ) : (
-          <TableView ranked={ranked} sort={sort} />
+          <TableView ranked={ranked} sort={sort} sample={sample} />
         )}
-
-        <p className="mt-6 text-xs text-muted">Catalog usage and rankings are based on sample data.</p>
       </Container>
       {advisorOpen && <ModelAdvisor onClose={() => setAdvisorOpen(false)} />}
     </>
   );
 }
 
-function TableView({ ranked, sort }: { ranked: RankedModel[]; sort: SortKey }) {
+function TableView({ ranked, sort, sample }: { ranked: RankedModel[]; sort: SortKey; sample: boolean }) {
   const navigate = useNavigate();
   const metricLabel = sortMetric(ranked[0], sort).label;
   return (
-    <div className="scrollbar-thin overflow-x-auto rounded-2xl border border-border bg-surface motion-safe:animate-fade-up">
+    <div className="scrollbar-thin overflow-x-auto border border-border bg-surface motion-safe:animate-fade-up" role="region" aria-label="Model catalog table" tabIndex={0}>
       <table className="w-full text-sm">
         <thead className="border-b border-border bg-surface2/40 text-left text-muted">
           <tr>
-            <th className="px-4 py-3 font-medium">#</th>
-            <th className="px-4 py-3 font-medium">Model</th>
-            <th className="hidden px-4 py-3 font-medium sm:table-cell">Modality</th>
-            <th className="px-4 py-3 text-right font-medium">{metricLabel}</th>
-            <th className="hidden px-4 py-3 text-right font-medium sm:table-cell">Weekly</th>
-            <th className="hidden px-4 py-3 lg:table-cell">14-day</th>
+            <th scope="col" className="px-3 py-3 font-medium sm:px-4">Model</th>
+            <th scope="col" className="hidden px-4 py-3 font-medium sm:table-cell">Modality</th>
+            <th scope="col" className="px-3 py-3 text-right font-medium sm:px-4">{metricLabel}</th>
+            {sample && sort !== "trending" && <th scope="col" className="hidden px-4 py-3 text-right font-medium sm:table-cell">Weekly</th>}
+            {sample && <th scope="col" className="hidden px-4 py-3 lg:table-cell">14-day activity</th>}
           </tr>
         </thead>
         <tbody>
@@ -210,14 +222,14 @@ function TableView({ ranked, sort }: { ranked: RankedModel[]; sort: SortKey }) {
                 }}
                 className="cursor-pointer border-b border-border/60 last:border-0 hover:bg-surface2/40 motion-safe:transition-colors"
               >
-                <td className="px-4 py-3 font-mono text-muted">{rm.rank}</td>
-                <td className="px-4 py-3">
+                <td className="px-3 py-3 sm:px-4">
                   <div className="flex items-center gap-2">
                     <ModelIcon model={m} />
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <Link to={`/models/${m.slug}`} className={cn("rounded-sm font-medium text-fg hover:text-brand", focusRing)}>{m.name}</Link>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Link to={`/models/${m.slug}`} className={cn("wrap-break-word font-medium text-fg hover:text-brand", focusRing)}>{m.name}</Link>
                         {m.status === "new" && <Badge tone="green">New</Badge>}
+                        {m.status === "preview" && <Badge tone="amber">Preview</Badge>}
                       </div>
                       <div className="text-xs text-muted">{m.provider}</div>
                     </div>
@@ -226,17 +238,17 @@ function TableView({ ranked, sort }: { ranked: RankedModel[]; sort: SortKey }) {
                 <td className="hidden px-4 py-3 sm:table-cell">
                   <Badge>{MODALITY_LABEL[m.modality]}</Badge>
                 </td>
-                <td className="px-4 py-3 text-right font-semibold text-fg">{met.value}</td>
-                <td className="hidden px-4 py-3 text-right sm:table-cell">
+                <td className="px-3 py-3 text-right font-medium tabular-nums sm:px-4">{met.value}</td>
+                {sample && sort !== "trending" && <td className="hidden px-4 py-3 text-right sm:table-cell">
                   <span className={cn("inline-flex items-center gap-0.5 text-xs font-semibold", up ? "text-emerald-500" : "text-rose-500")}>
-                    {up ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
+                    {up ? <TrendingUp className="h-3.5 w-3.5" aria-hidden /> : <TrendingDown className="h-3.5 w-3.5" aria-hidden />}
                     {up ? "+" : ""}
                     {(rm.stats.wow * 100).toFixed(0)}%
                   </span>
-                </td>
-                <td className="hidden px-4 py-3 lg:table-cell">
+                </td>}
+                {sample && <td className="hidden px-4 py-3 lg:table-cell">
                   <Sparkline data={rm.stats.sparkline} />
-                </td>
+                </td>}
               </tr>
             );
           })}

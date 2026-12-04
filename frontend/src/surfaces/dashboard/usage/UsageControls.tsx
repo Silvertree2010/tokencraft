@@ -37,7 +37,7 @@ export function UsageControls({ query, boundClient, models, providers, keyAttrib
             <span className="flex items-center gap-2 text-sm font-medium"><CalendarDays className="h-4 w-4 text-muted" aria-hidden /> Date range</span>
             <span className="text-xs text-muted">{windowLabel(query)} · UTC</span>
           </div>
-          <div role="group" aria-label="Date range" className="grid grid-cols-4 gap-0.5 rounded-lg border border-border bg-bg p-0.5">
+          <div role="group" aria-label="Date range" className="grid min-h-12 grid-cols-4 gap-0.5 border border-border bg-bg p-0.5">
             {periods.map((days) => (
               <button key={days} type="button" aria-pressed={activePeriod === days && !showDates}
                 onClick={() => { setShowDates(false); onChange({ ...query, ...recentWindow(days) }); }}
@@ -55,7 +55,7 @@ export function UsageControls({ query, boundClient, models, providers, keyAttrib
           }),
         ]} onChange={(model) => onChange({ ...query, model })} />
         <label className={fieldClass}>Provider
-          <Select className="rounded-lg" value={query.provider} onValueChange={(value) => onChange({ ...query, provider: value })}>
+          <Select className="min-h-12" value={query.provider} onValueChange={(value) => onChange({ ...query, provider: value })}>
             <option value="">All providers</option>
             {providers.map((provider) => <option key={provider} value={provider}>{providerLabel(provider)}</option>)}
           </Select>

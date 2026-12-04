@@ -1,10 +1,14 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Check, Copy, Plus, Trash2 } from "lucide-react";
+import { Link } from "react-router-dom";
 import { Button, Card, Input, Label } from "@/components/ui";
 import { UserAvatar } from "@/components/UserAvatar";
 import { api, ApiError, isDefiniteClientRejection, type ApiAccountUser, type ApiKeyItem } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useOrg } from "@/lib/org";
+import { gatewayEnabled, withProject } from "@/lib/gateway";
+import { useProject } from "@/surfaces/projects/ProjectScope";
+import { WorkspaceHeader } from "./WorkspacePage";
 
 const keyRequestTimeoutMs = 15_000;
 
@@ -15,12 +19,15 @@ const keyRequestTimeoutMs = 15_000;
  */
 export default function Keys() {
   const { user } = useAuth();
-  const { current, loading } = useOrg();
+  const { current, loading, withScope } = useOrg();
+  const { project } = useProject();
   if (!user || loading || !current) return null;
-  return <AccountKeys key={`${user.id}/${current.account_id}`} accountId={current.account_id} />;
+  const projectKeys = gatewayEnabled && (current.role === "owner" || current.role === "admin")
+    ? withProject(withScope("/projects/keys"), project?.id) : undefined;
+  return <AccountKeys key={`${user.id}/${current.account_id}`} accountId={current.account_id} projectKeys={projectKeys} />;
 }
 
-function AccountKeys({ accountId }: { accountId: string }) {
+function AccountKeys({ accountId, projectKeys }: { accountId: string; projectKeys?: string }) {
   const formId = useId();
   const [keys, setKeys] = useState<ApiKeyItem[] | null>(null);
   const [creators, setCreators] = useState<Record<string, ApiAccountUser>>({});
@@ -110,24 +117,13 @@ function AccountKeys({ accountId }: { accountId: string }) {
   const writing = pendingWrite !== null;
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="font-display text-3xl font-bold tracking-tight">API keys</h1>
-          <p className="mt-1 text-muted">One secret authenticates every endpoint. Rotate anytime.</p>
-        </div>
-        <Button disabled={writing || Boolean(minted)} onClick={() => setShowForm((v) => !v)}>
-          <Plus className="h-4 w-4" /> Create key
+    <div className="mx-auto max-w-7xl space-y-5">
+      <WorkspaceHeader title="Organization API keys" actions={<>
+        {projectKeys && <Link to={projectKeys} className="text-sm font-medium text-brand hover:underline">Project API keys</Link>}
+        <Button type="button" disabled={writing || Boolean(minted)} aria-expanded={showForm} onClick={() => setShowForm((v) => !v)}>
+          {showForm ? "Close form" : <><Plus className="h-4 w-4" aria-hidden /> Create key</>}
         </Button>
-      </div>
-
-      <Card className="flex items-start gap-3 border-amber-500/30 bg-amber-500/6 p-4">
-        <p className="text-sm text-muted">
-          Treat keys like passwords. Keys look like{" "}
-          <code className="rounded bg-surface2 px-1.5 py-0.5">foundation_api_…</code> and are shown in full
-          only once, at creation — copy them somewhere safe.
-        </p>
-      </Card>
+      </>} />
 
       {showForm && (
         <Card className="p-5">
@@ -155,6 +151,7 @@ function AccountKeys({ accountId }: { accountId: string }) {
                   />
                 </div>
               </div>
+              <p className="text-sm text-muted">The full key is shown once. Copy it to a secure place after creating it.</p>
               <div className="flex gap-2">
                 <Button type="submit" disabled={!title.trim()}>
                   {pendingWrite === "create" ? "Creating…" : "Create key"}

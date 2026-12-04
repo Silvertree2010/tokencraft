@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test:auth": "playwright test",
+    "test:browser": "playwright test",
     "typecheck": "tsc -b --noEmit"
   },
   "dependencies": {

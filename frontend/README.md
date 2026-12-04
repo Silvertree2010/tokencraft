@@ -19,14 +19,14 @@ Set `VITE_TOKENCRAFT_PACKAGED=true` for a native launcher build, `VITE_TOKENCRAF
 
 Pages are built from the tokens and component kit described in the [design system](design-system.md).
 
-## Sign-in tests
+## Browser tests
 
-Run the sign-in browser tests against the production console build with a fixture identity provider.
+Run the browser tests against the production console build. They use fixture responses to cover sign-in and recovery, request history, and workspace navigation.
 
 ```sh
 npm run build
 npx playwright install --only-shell chromium
-npm run test:auth
+npm run test:browser
 ```
 
 ## Shared example prompts

@@ -45,6 +45,7 @@ const Overview = lazy(() => import("@/surfaces/dashboard/Overview"));
 const Requests = lazy(() => import("@/surfaces/dashboard/Requests"));
 const GatewayRequestsLayout = lazy(() => import("@/surfaces/dashboard/GatewayRequestsLayout"));
 const GatewayRequests = lazy(() => import("@/surfaces/dashboard/GatewayRequests"));
+const RequestLibrary = lazy(() => import("@/surfaces/requests/RequestLibrary"));
 const Providers = lazy(() => import("@/surfaces/dashboard/Providers"));
 const Projects = lazy(() => import("@/surfaces/projects/Projects"));
 const Workflows = lazy(() => import("@/surfaces/workflows/WorkflowsPage"));
@@ -200,18 +201,23 @@ export default function App() {
           {gatewayEnabled ? (
             <Route path="/dashboard/:accountId?/requests" element={<GatewayRequestsLayout />}>
               <Route index element={<GatewayRequests />} />
+              <Route path="library" element={<RequestLibrary />} />
               <Route path="exports" element={<Exports />} />
+              <Route path="generation" element={<Requests />} />
             </Route>
           ) : <Route path="/dashboard/:accountId?/requests" element={<Requests />} />}
-          {gatewayEnabled && <Route path="/dashboard/:accountId?/requests/generation" element={<Requests />} />}
           {gatewayEnabled && <Route path="/dashboard/:accountId?/usage" element={<Usage />} />}
           {gatewayEnabled && <Route path="/dashboard/:accountId?/exports" element={<LegacyExportsRoute />} />}
-          {gatewayEnabled && <Route path="/dashboard/:accountId?/projects" element={<Projects />} />}
+          {gatewayEnabled && (
+            <Route path="/dashboard/:accountId?/projects" element={<Projects />}>
+              <Route path="keys" />
+              <Route path="routing" />
+              <Route path="providers" />
+            </Route>
+          )}
           {gatewayEnabled && <Route path="/dashboard/:accountId?/workflows" element={<WorkflowsRoute />} />}
           {gatewayEnabled && <Route path="/dashboard/:accountId?/providers" element={<Providers />} />}
           {gatewayEnabled && <Route path="/dashboard/:accountId?/providers/operations" element={<FormerOperationsRoute />} />}
-          {gatewayEnabled && <Route path="/dashboard/:accountId?/projects/keys" element={<Projects view="keys" />} />}
-          {gatewayEnabled && <Route path="/dashboard/:accountId?/projects/providers" element={<Projects view="providers" />} />}
           {gatewayEnabled && <Route path="/dashboard/:accountId?/projects/providers/operations" element={<FormerOperationsRoute />} />}
           {gatewayEnabled && <Route path="/dashboard/:accountId?/setup" element={<FormerOperationsRoute />} />}
           <Route path="/dashboard/:accountId?/billing" element={<BillingRoute />} />

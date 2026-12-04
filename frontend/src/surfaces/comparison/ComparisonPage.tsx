@@ -1,13 +1,14 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { SlidersHorizontal } from "lucide-react";
-import { Button, Card, Container, Input, Select, Checkbox } from "@/components/ui";
+import { Button, Card, Input, Select, Checkbox } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { useOrg } from "@/lib/org";
 import { type ProjectScope, withProject } from "@/lib/gateway";
 import { parseDollarCap, parseToleratedPercent } from "@/lib/routing-policy";
 import type { OperationInput, OperationKind, OutputOptions } from "@/lib/operation";
-import { ProjectPicker, ProjectStatus, useProject } from "@/surfaces/projects/ProjectScope";
+import { WorkspaceHeader } from "@/surfaces/dashboard/WorkspacePage";
+import { ProjectStatus, useProject } from "@/surfaces/projects/ProjectScope";
 import { webhooksApi } from "@/surfaces/projects/api";
 import { comparisonApi, errorMessage, type ModelCatalog, type ModelQuote, type PromptMode, type QuoteInput } from "./api";
 import { OfferComparison } from "./OfferComparison";
@@ -46,13 +47,10 @@ export default function ComparisonPage() {
   }, []);
 
   return (
-    <Container className="space-y-5 px-0 sm:px-0">
-      <section className="border-b border-border pb-6 sm:pb-8">
-        <h1 className="font-display text-4xl font-extrabold tracking-tighter sm:text-6xl">Compare model routes</h1>
-        <p className="mt-3 max-w-xl text-base leading-7 text-muted">See which routes meet your requirements and what each would cost. Run a request to inspect the selected route.</p>
-      </section>
+    <div className="mx-auto max-w-7xl space-y-5">
+      <WorkspaceHeader title="Compare model routes" description="Check route eligibility and cost before you submit a request." />
       <ComparisonWorkspace />
-    </Container>
+    </div>
   );
 }
 
@@ -346,10 +344,7 @@ function ScopedComparison() {
   const clientRef = parseClientReference(clientDraft);
   return (
     <>
-      <div className="flex flex-wrap items-end gap-4">
-        <ProjectPicker />
-        {scope && <Link className="pb-2 font-mono text-sm font-medium text-brand hover:underline" to={withProject(`/dashboard/${scope.account_id}/usage`, scope.project_id)}>View project usage</Link>}
-      </div>
+      {scope && <Link className="inline-flex text-sm font-medium text-brand hover:underline" to={withProject(`/dashboard/${scope.account_id}/usage`, scope.project_id)}>View project usage</Link>}
       {!scope || !project ? <ProjectStatus /> : (
         <ComparisonForm key={JSON.stringify([user?.id, scope.account_id, scope.project_id, canSubmit])}
           scope={quoteScope} clientRef={canSubmit ? clientRef : undefined}

@@ -3,14 +3,17 @@ import { Copy, MailX, UserMinus } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import { Badge, Button, Card, Input, Label, Select } from "@/components/ui";
 import { UserAvatar } from "@/components/UserAvatar";
-import { accountDisplayName, api, ApiError, type ApiAccountUser, type ApiMember, type ApiPendingInvitation } from "@/lib/api";
+import { api, ApiError, type ApiAccountUser, type ApiMember, type ApiPendingInvitation } from "@/lib/api";
 import { useOrg } from "@/lib/org";
-import { gatewayEnabled } from "@/lib/gateway";
+import { gatewayEnabled, withProject } from "@/lib/gateway";
 import { OrganizationRouting } from "@/surfaces/projects/ProjectRouting";
+import { useProject } from "@/surfaces/projects/ProjectScope";
 import { OrganizationGeneral } from "./OrganizationGeneral";
+import { WorkspaceHeader, sectionLinkClass, sectionNavClass } from "./WorkspacePage";
 
 export default function Organization({ routing = false }: { routing?: boolean }) {
   const { current, loading, withScope } = useOrg();
+  const { project } = useProject();
   const { hash } = useLocation();
   const generalHeading = useRef<HTMLHeadingElement>(null);
   const accountId = current?.account_id;
@@ -25,30 +28,30 @@ export default function Organization({ routing = false }: { routing?: boolean })
   if (!current) return <p className="text-muted">You don't belong to any organization yet.</p>;
 
   const canManageRouting = gatewayEnabled && (current.role === "owner" || current.role === "admin");
-  const sectionLink = ({ isActive }: { isActive: boolean }) =>
-    "rounded-md px-3 py-2 text-sm font-medium " + (isActive ? "bg-brand/10 text-brand" : "text-muted hover:bg-surface2 hover:text-fg");
 
   return (
-    <div className="max-w-3xl space-y-8">
-      <h1 className="wrap-break-word font-display text-3xl font-bold tracking-tight">{accountDisplayName(current)}</h1>
+    <div className="mx-auto max-w-7xl space-y-5">
+      <WorkspaceHeader title="Organization" />
       {canManageRouting && (
-        <nav aria-label="Organization sections" className="flex flex-wrap gap-2 border-b border-border pb-2">
-          <NavLink end className={sectionLink} to={withScope("/organization")}>General and members</NavLink>
-          <NavLink className={sectionLink} to={withScope("/organization/routing-policy")}>Routing policy</NavLink>
+        <nav aria-label="Organization sections" className={sectionNavClass}>
+          <NavLink end className={sectionLinkClass} to={withProject(withScope("/organization"), project?.id)}>General and members</NavLink>
+          <NavLink className={sectionLinkClass} to={withProject(withScope("/organization/routing-policy"), project?.id)}>Routing policy</NavLink>
         </nav>
       )}
-      {routing ? (
-        canManageRouting ? <OrganizationRouting key={current.account_id} accountId={current.account_id} />
-          : <p role="status" className="text-sm text-muted">Organization owners and admins can manage routing policy.</p>
-      ) : <>
-        <section aria-labelledby="general" className="space-y-3">
-          <h2 id="general" ref={generalHeading} tabIndex={-1} className="scroll-mt-20 font-display text-lg font-semibold">
-            General
-          </h2>
-          <OrganizationGeneral key={current.account_id} account={current} />
-        </section>
-        <OrganizationMembers key={current.account_id} accountId={current.account_id} />
-      </>}
+      <div className="max-w-4xl space-y-6">
+        {routing ? (
+          canManageRouting ? <OrganizationRouting key={current.account_id} accountId={current.account_id} />
+            : <p role="status" className="text-sm text-muted">Organization owners and admins can manage routing policy.</p>
+        ) : <>
+          <section aria-labelledby="general" className="space-y-3">
+            <h2 id="general" ref={generalHeading} tabIndex={-1} className="scroll-mt-20 font-display text-lg font-semibold">
+              General
+            </h2>
+            <OrganizationGeneral key={current.account_id} account={current} />
+          </section>
+          <OrganizationMembers key={current.account_id} accountId={current.account_id} />
+        </>}
+      </div>
     </div>
   );
 }

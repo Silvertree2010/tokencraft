@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useState, type Ref } from "react";
 import { useLocation } from "react-router-dom";
 import { Button } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { startArtcraftSignIn } from "@/lib/artcraft";
 import { useAuth } from "@/lib/auth";
 
-export function EmailVerificationPrompt() {
+export function EmailVerificationPrompt({ sectionRef }: { sectionRef?: Ref<HTMLElement> }) {
   const { user, ssoProviders } = useAuth();
   const location = useLocation();
   const [busy, setBusy] = useState(false);
@@ -48,7 +48,7 @@ export function EmailVerificationPrompt() {
   }
 
   return (
-    <section id="email-verification" aria-labelledby="verify-email-title"
+    <section id="email-verification" aria-labelledby="verify-email-title" ref={sectionRef} tabIndex={sectionRef ? -1 : undefined}
       className="scroll-mt-24 rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>

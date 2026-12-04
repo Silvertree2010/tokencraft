@@ -1,89 +1,59 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import { Check, Image as ImageIcon, Laptop, Loader2, Palette, RefreshCw, ShieldCheck, X } from "lucide-react";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { Image as ImageIcon, Laptop, Loader2, Palette, RefreshCw, ShieldCheck } from "lucide-react";
 import { Badge, Button, Card, Input, Label, Checkbox } from "@/components/ui";
 import { AvatarEditorModal } from "@/components/AvatarEditorModal";
-import { UserAvatar, userInitials } from "@/components/UserAvatar";
+import { userInitials } from "@/components/UserAvatar";
 import { api, ApiError, type ApiLoginMethods, type ApiSession } from "@/lib/api";
 import { artcraftNotice, startArtcraftSignIn, useArtcraftAvailability } from "@/lib/artcraft";
 import { useAuth } from "@/lib/auth";
 import { MONOGRAM_GRADIENTS, monogramGradientCss } from "@/lib/gradients";
 import { githubSsoEnabled, startGithubSignIn } from "@/lib/github";
 import { googleSsoEnabled, requestGoogleAccessToken } from "@/lib/google";
+import { useOrg } from "@/lib/org";
 import { ConnectedProviders } from "@/surfaces/providers/ConnectedProviders";
 import { EmailVerificationPrompt } from "@/surfaces/auth/EmailVerificationPrompt";
+import { WorkspaceHeader } from "./WorkspacePage";
 
 export default function Settings() {
-  const { user, ssoProviders } = useAuth();
+  const { user } = useAuth();
+  const { withScope } = useOrg();
+  const { hash } = useLocation();
+  const verification = useRef<HTMLElement>(null);
+  const unverified = user?.email_verified === false;
+  useEffect(() => {
+    if (!unverified || hash !== "#email-verification") return;
+    verification.current?.focus({ preventScroll: true });
+    verification.current?.scrollIntoView({ block: "start" });
+  }, [hash, unverified]);
   if (!user) return null;
 
-  const factoids: { label: string; on: boolean }[] = [
-    { label: "Password", on: user.has_password },
-    { label: "Google SSO", on: ssoProviders.includes("google") },
-    { label: "GitHub SSO", on: ssoProviders.includes("github") },
-  ];
-
   return (
-    <div className="max-w-3xl space-y-8">
-      <div>
-        <h1 className="font-display text-3xl font-bold tracking-tight">User settings</h1>
-        <p className="mt-1 text-muted">Manage your profile, security, and sessions.</p>
-        <Link to="/dashboard/user/activity" className="mt-2 inline-block text-sm font-medium text-brand hover:underline">My activity</Link>
-      </div>
-
-      {/* ── Profile — a 100% read-only snapshot; everything here is edited in the
-             sections below. ── */}
-      <Card className="p-6">
-        <h2 className="font-display font-semibold">Profile</h2>
-        <div className="mt-4 flex items-center gap-4">
-          <UserAvatar user={user} className="h-16 w-16 text-xl" />
+    <div className="mx-auto max-w-7xl space-y-5">
+      <WorkspaceHeader title="User settings" actions={
+        <Link to={withScope("/audit")} className="text-sm font-medium text-brand hover:underline">My activity</Link>
+      } />
+      <div className="grid items-start gap-5 xl:grid-cols-2">
+        <section aria-labelledby="settings-profile" className="min-w-0 space-y-3">
+          <h2 id="settings-profile" className="text-xl font-semibold">Profile</h2>
+          <Card className="p-4 sm:p-5">
+            <h3 className="font-display font-semibold">Display name</h3>
+            <NameEditor />
+          </Card>
+          <AvatarCard />
+          <ConnectedProviders />
+        </section>
+        <section aria-labelledby="settings-security" className="min-w-0 space-y-3">
+          <h2 id="settings-security" className="text-xl font-semibold">Security</h2>
           <div>
-            <div className="text-sm font-medium">{user.display_name ?? "—"}</div>
-            <div className="flex items-center gap-2 text-sm text-muted">
-              {user.email}
-              {user.email_verified ? (
-                <Badge tone="green">verified</Badge>
-              ) : (
-                <Badge tone="amber">unverified</Badge>
-              )}
-            </div>
+            <ChangeEmailCard />
+            <EmailVerificationPrompt sectionRef={verification} />
           </div>
-        </div>
-        {/* Login-method factoids: whole pill green when connected, gray when absent. */}
-        <div className="mt-4 flex flex-wrap gap-2">
-          {factoids.map((f) => (
-            <span
-              key={f.label}
-              className={
-                "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium " +
-                (f.on
-                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-500"
-                  : "border-border bg-surface2 text-muted")
-              }
-            >
-              {f.label}
-              {f.on ? <Check className="h-3.5 w-3.5" aria-label="yes" /> : <X className="h-3.5 w-3.5" aria-label="no" />}
-            </span>
-          ))}
-        </div>
-      </Card>
-
-      <EmailVerificationPrompt />
-      <ConnectedProviders />
-
-      {/* ── Name ── */}
-      <Card className="p-6">
-        <h2 className="font-display font-semibold">Name</h2>
-        <p className="mt-1 text-sm text-muted">Shown to your team — changes are audit-logged.</p>
-        <NameEditor />
-      </Card>
-
-      <AvatarCard />
-
-      <ChangeEmailCard />
-      <ChangePasswordCard />
-      <LoginMethodsCard />
-      <SessionsCard />
+          <ChangePasswordCard />
+          <LoginMethodsCard />
+          <SessionsCard />
+        </section>
+      </div>
     </div>
   );
 }
@@ -116,7 +86,7 @@ function NameEditor() {
     <form className="mt-3" onSubmit={save}>
       <div className="flex items-end gap-2">
         <div className="flex-1">
-          <Input placeholder="Ada Rivera" value={name} onChange={(e) => setName(e.target.value)} maxLength={100} />
+          <Input aria-label="Display name" placeholder="Ada Rivera" value={name} onChange={(e) => setName(e.target.value)} maxLength={100} />
         </div>
         <Button type="submit" size="sm" disabled={busy || (name.trim() || null) === (user?.display_name ?? null)}>
           {busy ? "Saving…" : "Save name"}
@@ -296,7 +266,7 @@ function AvatarCard() {
 
   return (
     <Card className="p-6">
-      <h2 className="font-display font-semibold">Profile picture</h2>
+      <h3 className="font-display font-semibold">Profile picture</h3>
       <p className="mt-1 text-sm text-muted">
         Pick what displays: your photo, your gravatar, or your initials.
         {avatar?.preferred_source === "not_yet_set" && " (Auto-picked until you choose.)"}
@@ -464,11 +434,12 @@ function ChangeEmailCard() {
 
   return (
     <Card className="p-6">
-      <h2 className="font-display font-semibold">Email address</h2>
-      <p className="mt-1 text-sm text-muted">
-        Currently <span className="font-medium text-fg">{user?.email}</span>. Changing it resets verification and is
-        recorded in your account's audit log.
-      </p>
+      <h3 className="font-display font-semibold">Email address</h3>
+      <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted">
+        <span className="wrap-break-word">{user?.email}</span>
+        <Badge tone={user?.email_verified ? "green" : "amber"}>{user?.email_verified ? "Verified" : "Unverified"}</Badge>
+      </div>
+      <p className="mt-2 text-sm text-muted">You’ll need to verify your new address.</p>
       <form className="mt-4 grid gap-4 sm:grid-cols-2" onSubmit={submit}>
         <div>
           <Label>New email</Label>
@@ -541,7 +512,7 @@ function ChangePasswordCard() {
     <Card className="p-6">
       <div className="flex items-center gap-2">
         <ShieldCheck className="h-4 w-4 text-brand" />
-        <h2 className="font-display font-semibold">Password</h2>
+        <h3 className="font-display font-semibold">Password</h3>
       </div>
       {!hasPassword && (
         <p className="mt-2 text-sm text-muted">
@@ -692,7 +663,7 @@ function LoginMethodsCard() {
 
   return (
     <Card className="p-6">
-      <h2 className="font-display font-semibold">Connected sign-in methods</h2>
+      <h3 className="font-display font-semibold">Connected sign-in methods</h3>
       <p className="mt-1 text-sm text-muted">
         Manage the accounts you use to sign in to TokenCraft.
         {!canRemove && " Disconnecting is disabled until you set a password or verify your email."}
@@ -801,7 +772,7 @@ function SessionsCard() {
   return (
     <Card className="p-6">
       <div className="flex items-center justify-between">
-        <h2 className="font-display font-semibold">Sessions</h2>
+        <h3 className="font-display font-semibold">Sessions</h3>
         <Button variant="outline" size="sm" onClick={terminateOthers} disabled={busyId !== null}>
           {busyId === "others" ? "Signing out…" : "Sign out other sessions"}
         </Button>

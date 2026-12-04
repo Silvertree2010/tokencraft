@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ArrowLeft, Braces, Download, ListChecks, Play, Plus, Save, Sparkles, Upload, Workflow as WorkflowIcon } from "lucide-react";
+import { ArrowLeft, Braces, ChevronDown, Download, ListChecks, Play, Plus, Save, Sparkles, Upload, Workflow as WorkflowIcon } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { errorMessage, type ProjectScope } from "@/lib/gateway";
 import { policyRequestTimeoutMs } from "@/lib/routing-policy";
 import { scopedModelCatalog, type ModelCatalog } from "@/surfaces/comparison/api";
+import { WorkspaceHeader } from "@/surfaces/dashboard/WorkspacePage";
 import { ProjectStatus, useProject } from "@/surfaces/projects/ProjectScope";
 import { workflowApi } from "./api";
 import { Canvas } from "./Canvas";
@@ -16,7 +17,7 @@ import { Runs, TestDialog } from "./Runs";
 import type { Capabilities, DraftInvocationInput, Graph, Workflow, WorkflowSummary } from "./types";
 import { useWorkflowTest } from "./useWorkflowTest";
 import "./workflows.css";
-import { Button } from "@/components/ui";
+import { Button, Menu, MenuItem } from "@/components/ui";
 
 const tabs = [["build", "Build", WorkflowIcon], ["runs", "Runs", ListChecks], ["endpoint", "Endpoint", Braces]] as const;
 type View = typeof tabs[number][0];
@@ -219,6 +220,7 @@ function Library({ scope, actor, admin }: { scope: ProjectScope; actor: string; 
   const [error, setError] = useState("");
   const [disabled, setDisabled] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -283,57 +285,59 @@ function Library({ scope, actor, admin }: { scope: ProjectScope; actor: string; 
       }} />;
   }
 
-  return <div className="wf-studio">
-    <header className="wf-header wf-library-header">
-      <div><h1>Workflows</h1><p className="wf-muted">Connect models and approved tools, then publish a private endpoint for your application.</p></div>
-      {capabilities && <div className="wf-actions">
+  return <div className="mx-auto max-w-7xl space-y-5">
+    <WorkspaceHeader title="Workflows" description="Connect models and tools, then publish a private endpoint."
+      actions={capabilities && <>
         <Button type="button" disabled={busy} onClick={async () => {
           setBusy(true); setError("");
           try { await create({ ...EMPTY }); }
           catch (failure) { setError(errorMessage(failure)); }
           finally { setBusy(false); }
-        }}><Plus size={15} /> Create manually</Button>
-        <Button type="button" variant="secondary" disabled={busy} onClick={() => setImporting(true)}>Import JSON</Button>
-        <Button type="button" variant="secondary" onClick={() => setIntent(true)}><Sparkles size={15} /> Start with intent</Button>
-      </div>}
-    </header>
-    <section className="wf-library-list">
-      {disabled && <p role="status" className="wf-muted">Workflows is unavailable on this gateway.</p>}
-      {!workflows && !disabled && !error && <p role="status" className="wf-muted">Loading workflows…</p>}
-      {workflowId && !selection && <p role="status" className="wf-muted">Opening workflow…</p>}
-      {selection?.error && <p role="alert" className="wf-error">{selection.error}</p>}
-      {error && <p role="alert" className="wf-error">{error}</p>}
-      {workflows?.length === 0 && <p className="wf-muted">Create your first workflow to get started.</p>}
-      {workflows?.map((item) => <button type="button" className="wf-workflow-row" key={item.id} disabled={busy} onClick={() => open(item.id)}>
-        <span className="wf-node-icon"><WorkflowIcon size={17} /></span><strong>{item.title}</strong>
-        <span className={`wf-status ${item.active_version && !item.paused ? "wf-status-succeeded" : ""}`}>
-          {item.active_version ? item.paused ? "Paused" : `Version ${item.active_version} live` : "Draft"}
-        </span>
-      </button>)}
-    </section>
-    {intent && <IntentDialog scope={scope} onCreate={create} onClose={() => setIntent(false)} />}
-    {importing && <Dialog title="Import workflow definition" onClose={() => setImporting(false)}>
-      <form className="wf-stack" onSubmit={async (event) => {
-        event.preventDefault();
-        const file = new FormData(event.currentTarget).get("definition");
-        if (!(file instanceof File) || !file.size || file.size > 64 * 1024) {
-          setError("Choose a workflow JSON file up to 64 KiB.");
-          return;
-        }
-        setBusy(true); setError("");
-        try {
-          const value: unknown = JSON.parse(await file.text());
-          if (!value || typeof value !== "object" || Array.isArray(value)) throw new SyntaxError("Invalid workflow definition");
-          await create(value as Graph);
-          setImporting(false);
-        } catch (failure) { setError(failure instanceof SyntaxError ? "The file is not a valid workflow JSON object." : errorMessage(failure)); }
-        finally { setBusy(false); }
-      }}>
-        <label className="wf-field">Workflow JSON<input name="definition" type="file" accept="application/json,.json" required /></label>
+        }}><Plus size={15} aria-hidden /> New workflow</Button>
+        <Menu trigger={<Button type="button" variant="outline" disabled={busy}>More options <ChevronDown size={14} aria-hidden /></Button>}>
+          <MenuItem onClick={() => setIntent(true)}><Sparkles size={15} aria-hidden /> Start with intent</MenuItem>
+          <MenuItem onClick={() => { setImportError(""); setImporting(true); }}><Upload size={15} aria-hidden /> Import JSON</MenuItem>
+        </Menu>
+      </>} />
+    <div className="wf-studio">
+      <section className="wf-library-list" aria-label="Saved workflows">
+        {disabled && <p role="status" className="wf-muted">Workflows is unavailable on this gateway.</p>}
+        {!workflows && !disabled && !error && <p role="status" className="wf-muted">Loading workflows…</p>}
+        {workflowId && !selection && <p role="status" className="wf-muted">Opening workflow…</p>}
+        {selection?.error && <p role="alert" className="wf-error">{selection.error}</p>}
         {error && <p role="alert" className="wf-error">{error}</p>}
-        <footer className="wf-actions"><Button disabled={busy} type="submit">Import draft</Button></footer>
-      </form>
-    </Dialog>}
+        {workflows?.length === 0 && <p className="wf-muted">No workflows in this project yet.</p>}
+        {workflows?.map((item) => <button type="button" className="wf-workflow-row" key={item.id} disabled={busy} onClick={() => open(item.id)}>
+          <span className="wf-node-icon"><WorkflowIcon size={17} /></span><strong>{item.title}</strong>
+          <span className={`wf-status ${item.active_version && !item.paused ? "wf-status-succeeded" : ""}`}>
+            {item.active_version ? item.paused ? "Paused" : `Version ${item.active_version} live` : "Draft"}
+          </span>
+        </button>)}
+      </section>
+      {intent && <IntentDialog scope={scope} onCreate={create} onClose={() => setIntent(false)} />}
+      {importing && <Dialog title="Import workflow definition" onClose={() => setImporting(false)}>
+        <form className="wf-stack" onSubmit={async (event) => {
+          event.preventDefault();
+          const file = new FormData(event.currentTarget).get("definition");
+          if (!(file instanceof File) || !file.size || file.size > 64 * 1024) {
+            setImportError("Choose a workflow JSON file up to 64 KiB.");
+            return;
+          }
+          setBusy(true); setImportError("");
+          try {
+            const value: unknown = JSON.parse(await file.text());
+            if (!value || typeof value !== "object" || Array.isArray(value)) throw new SyntaxError("Invalid workflow definition");
+            await create(value as Graph);
+            setImporting(false);
+          } catch (failure) { setImportError(failure instanceof SyntaxError ? "The file is not a valid workflow JSON object." : errorMessage(failure)); }
+          finally { setBusy(false); }
+        }}>
+          <label className="wf-field">Workflow JSON<input name="definition" type="file" accept="application/json,.json" required /></label>
+          {importError && <p role="alert" className="wf-error">{importError}</p>}
+          <footer className="wf-actions"><Button disabled={busy} type="submit">Import draft</Button></footer>
+        </form>
+      </Dialog>}
+    </div>
   </div>;
 }
 
@@ -341,5 +345,5 @@ export default function WorkflowsPage() {
   const { scope, project } = useProject();
   const { user } = useAuth();
   return scope && user ? <Library key={`${user.id}/${scope.account_id}/${scope.project_id}`} scope={scope} actor={user.id}
-    admin={project?.role === "admin"} /> : <ProjectStatus />;
+    admin={project?.role === "admin"} /> : <div className="mx-auto max-w-7xl space-y-5"><WorkspaceHeader title="Workflows" /><ProjectStatus /></div>;
 }

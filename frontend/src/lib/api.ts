@@ -688,11 +688,11 @@ export const api = {
     request<ApiJobRequest>("GET", `/v1/jobs/${jobId}/request?account_id=${encodeURIComponent(accountId)}`),
 
   /** The account's job history, newest first (keyset: pass `after` from the prior page). */
-  listJobs: (accountId: string, opts?: { model?: string; after?: string }) => {
+  listJobs: (accountId: string, opts?: { model?: string; after?: string }, signal?: AbortSignal) => {
     const q = new URLSearchParams({ account_id: accountId });
     if (opts?.model) q.set("model", opts.model);
     if (opts?.after) q.set("after", opts.after);
-    return request<{ jobs: ApiJob[]; next_after: string | null }>("GET", `/v1/jobs?${q}`);
+    return request<{ jobs: ApiJob[]; next_after: string | null }>("GET", `/v1/jobs?${q}`, undefined, signal);
   },
 
   adminUsage: (scope: { account?: string; project?: string }, window: { from: string; to: string },
