@@ -36,6 +36,7 @@ mod data_handling;
 mod debug_trace;
 mod dispatch_control;
 mod exports;
+mod features;
 mod handlers;
 mod local_files;
 mod mcp;
@@ -147,6 +148,7 @@ pub(crate) use process::ProcessRole;
         consumer_funding::preview,
         consumer_funding::submit,
         commerce::capabilities,
+        features::capabilities,
         commerce::history,
         commerce::create,
         commerce::status,
@@ -345,12 +347,18 @@ pub(crate) fn startup_config(
         webhooks: webhooks::WebhookConfig::load(hosted)?.map(Arc::new),
         archives: archive_blobs::ArchiveStorage::load()?.map(Arc::new),
         mcp: if role.serves_api() { mcp::Settings::from_env(session_secret)? } else { None },
-        workflows: workflows::Security::load(!hosted)?,
+        workflows: workflows::Security::load()?,
     }))
 }
 
 fn router(config: DemoConfig) -> Router<AppState> {
+    let enabled = !features::private_features_disabled();
+    let features = features::Features {
+        byok: enabled,
+        workflows: enabled && config.workflows.is_some(),
+    };
     let router = Router::new()
+        .route("/v1/features", get(features::capabilities))
         .route(
             "/v1/projects/:project/providers",
             get(provider_onboarding::inventory)
@@ -494,12 +502,13 @@ fn router(config: DemoConfig) -> Router<AppState> {
         Some(settings) => router.merge(mcp::router(settings)),
         None => router,
     };
-    let router = if let Some(security) = config.workflows {
+    let router = if let Some(security) = config.workflows.filter(|_| features.workflows) {
         router.merge(workflows::router(security))
     } else {
         router
     };
     let router = router
+        .layer(Extension(features))
         .layer(Extension(config.commerce))
         .layer(Extension(config.readiness))
         .layer(Extension(config.catalog))

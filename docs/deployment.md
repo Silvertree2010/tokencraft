@@ -11,6 +11,7 @@ Start a PostgreSQL server and the connector services for the offers you intend t
 | `TOKENCRAFT_CORE_CATALOG` | Path to version 1 catalog JSON |
 | `TOKENCRAFT_CONNECTORS` | Path to queue connector bindings if the catalog contains queue offers |
 | `TOKENCRAFT_LOCAL_CHAT_BINDINGS` | Path to chat bindings if the catalog contains compatible chat offers |
+| `TOKENCRAFT_DISABLE_BYOK_AND_WORKFLOWS` | Set to `true` to disable BYOK and the Workflows API and console. Restart each API replica to apply the setting. Defaults to enabled features in local gateway runs. |
 | Binding token | The environment variable named by each binding |
 | `TOKENCRAFT_DEMO_ARTIFACT_DIR` | Persistent local artifact directory for a single-host media setup |
 
@@ -25,7 +26,7 @@ cargo run --locked -p api_gateway --bin api-gateway
 
 The default process runs the API and workers together. Set `TOKENCRAFT_PROCESS_ROLE=api` or `TOKENCRAFT_PROCESS_ROLE=worker` to run them separately. Both roles need the same database, persistent payload key, catalog, and bindings. Use shared artifact storage when those roles run on separate machines. Check `/ready` and the catalog model list after deploying. Configure [event archives](event-archives.md) for verified filesystem or S3-compatible retention.
 
-Each worker process advances up to two workflow runs at a time and processes deadlines and retention cleanup independently. PostgreSQL leases and admission limits continue to apply across all replicas.
+Workflows uses the existing persistent payload key by default. Each worker process advances up to two workflow runs at a time and processes deadlines and retention cleanup independently. PostgreSQL leases and admission limits continue to apply across all replicas. [Workflow setup](workflows.md#enable-workflows)
 
 A single deployment can use direct ingress and omit the cell ID. Chat compute pools then use `dev-cell`.
 
@@ -174,15 +175,35 @@ The gateway can serve sign-in, accounts, projects, and the public API contract w
 
 The [Cloudflare production workflow](https://github.com/storytold/tokencraft/blob/main/.github/workflows/cloudflare-production.yml) publishes the normal console and its same-origin API to `tokencraft-console.brandon-396.workers.dev`. It uses one on-demand Cloudflare Container for the combined gateway and background tasks. Keep admissions paused until a reviewed catalog and connector configuration are installed and the background worker has been qualified for continuous processing.
 
+Cloudflare production disables BYOK and Workflows by default. Clear **Disable BYOK and Workflows** in the workflow inputs, or set `TOKENCRAFT_DISABLE_BYOK_AND_WORKFLOWS=false` when generating a manual release, to enable both. Verify the setting with `GET /v1/features`. The gateway continues processing work admitted before the change.
+
 Run **Container smoke** on the release commit and publish its checked Linux gateway image to the account's Cloudflare registry. For the first deployment, supply `DATABASE_URL`, `SESSION_SECRET`, and `TOKENCRAFT_DEMO_PAYLOAD_KEY` as Worker secrets via Wrangler's `--secrets-file` setting or the Worker dashboard. Keep those values in Cloudflare and use a separate migration login. For PlanetScale's public CA, use the direct URL with `sslmode=verify-full` and omit libpq's `sslrootcert=system` option in the SQLx connection string. Once configured, dispatch **Cloudflare production** from the same commit on `main` with the image's digest reference and a token authorized for that Worker and its Container deployment. [Cloudflare Container deployments](https://developers.cloudflare.com/containers/guides/deploy/)
 
 The workflow defaults to the `preserve` inference profile. It reads the enabled modes from the single active Worker version and stops if that version changes before deployment. Select `none`, `fal`, `artcraft`, or `both` for an intentional change. Use an explicit profile for a first deployment or to replace a deliberate traffic split. Drain affected requests before disabling their connectors.
 
-For a console-only release, supply the active verified image as `gateway_image` and its full Git SHA as `gateway_revision`. For a manual release, pass that SHA as the third argument to `deploy/cloudflare/production-config.mjs` and set the active inference modes when generating the config. The generator checks that the two revisions differ only in console, documentation, and release verification files. The same gateway image, gateway revision, and container settings reuse the same instance, including when inference is enabled. Runtime changes such as credential rotation select a fresh instance. Allow database connection headroom for old and new instances during gateway updates, including the first release that uses this runtime identity. For a manual smoke check, export `TOKENCRAFT_GATEWAY_SOURCE_REVISION` with the active gateway's full SHA and pass the new console revision and build manifest to `scripts/smoke_hosted_console.sh`. This checks each component against its own revision.
+For a hosted release that can use the existing gateway binary, supply the active verified image as `gateway_image` and its full Git SHA as `gateway_revision`. For a manual release, pass that SHA as the third argument to `deploy/cloudflare/production-config.mjs` and set the active inference modes when generating the config. The generator limits revision differences to console, documentation, and specific Worker configuration and release verification files. The same gateway image, gateway revision, and container settings reuse the same instance, including when inference is enabled. Runtime changes such as credential rotation select a fresh instance. Allow database connection headroom for old and new instances during gateway updates, including the first release that uses this runtime identity. For a manual smoke check, export `TOKENCRAFT_GATEWAY_SOURCE_REVISION` with the active gateway's full SHA and pass the new console revision and build manifest to `scripts/smoke_hosted_console.sh`. This checks each component against its own revision.
 
 ### Stage Stripe billing
 
 The normal release keeps the current Stripe setting. Deploy the Stripe-capable gateway and compatible migration with checkout off to prepare the infrastructure without a merchant account. The optional paused profile connects a dedicated checkout role and Stripe credentials while keeping purchases closed. [Stripe infrastructure setup](commerce.md#stage-stripe-infrastructure-on-cloudflare)
+
+### Connect Codex to production MCP
+
+The production Worker registers `tokencraft-codex` as a public OAuth client with a fixed loopback callback. Add these settings to your Codex configuration.
+
+```toml
+[mcp_servers.tokencraft]
+url = "https://tokencraft-console.brandon-396.workers.dev/mcp"
+
+[mcp_servers.tokencraft.oauth]
+client_id = "tokencraft-codex"
+callback_url = "http://127.0.0.1:37653/callback"
+callback_port = 37653
+```
+
+Run `codex mcp login tokencraft`, sign in to TokenCraft, and choose a project. To request optional permissions, pass `--scopes` with a comma-separated list that includes `requests:read` and the desired scopes from `requests:submit`, `requests:cancel`, and `usage:read`. Open **Manage agent connections** under `/connect/agents` to revoke access.
+
+After a release, check that both OAuth discovery endpoints advertise the production origin, the authorization server supports S256 PKCE, and an unauthenticated JSON-RPC request to `POST /mcp` returns a `401` with a Bearer challenge pointing to `/.well-known/oauth-protected-resource/mcp`.
 
 ### Enable the fal production pilot
 

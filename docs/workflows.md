@@ -4,7 +4,9 @@ A workflow runs a typed graph of TokenCraft requests in a project. Each draft ca
 
 ## Enable Workflows
 
-Apply all migrations to the gateway database before starting its API and workers. Configure the scoped gateway catalog as normal. For a hosted deployment, set a persistent independent 32-byte hex `TOKENCRAFT_WORKFLOW_KEY` on both API and worker replicas. Save it with your recovery credentials. Local development can use the key derived from the persistent development payload key. Keep an existing explicit workflow key if you are restoring a database with workflow content and app keys.
+Apply all migrations to the gateway database before starting its API and workers, then configure the scoped gateway catalog. By default, the gateway derives the key that encrypts workflow data and verifies application credentials from its persistent `TOKENCRAFT_DEMO_PAYLOAD_KEY`. Use the same payload key on every API and worker replica, and save it with your recovery credentials. If your deployment already uses an explicit `TOKENCRAFT_WORKFLOW_KEY`, keep the same value on all replicas and during restores so existing workflow data and application credentials remain usable.
+
+Set `TOKENCRAFT_DISABLE_BYOK_AND_WORKFLOWS=true` on each gateway API replica to disable the Workflows API and console entry points. Workflow workers finish previously admitted runs. Keep the workflow keys and tool bindings in place to drain those runs and regain access to saved workflows and results when the feature is enabled again.
 
 ## Build and invoke
 

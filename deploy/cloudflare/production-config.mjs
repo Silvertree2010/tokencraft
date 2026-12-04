@@ -25,12 +25,14 @@ if (gatewayRevision !== revision) {
     encoding: "utf8",
   }).split("\0").filter(Boolean);
   const releaseFiles = new Set([
+    "deploy/cloudflare/gateway-runtime.mjs",
+    "deploy/cloudflare/gateway-runtime.test.mjs",
     "deploy/cloudflare/production-config.mjs",
     "scripts/smoke_hosted_console.sh",
     "scripts/test_smoke_hosted_console.py",
   ]);
   if (changes.some((path) => !path.startsWith("frontend/") && !path.startsWith("docs/") && !releaseFiles.has(path))) {
-    throw new Error("Reuse a production gateway only for a console-only release");
+    throw new Error("Reuse a production gateway only when gateway image inputs are unchanged");
   }
 }
 
@@ -57,9 +59,15 @@ const artcraft = process.env.TOKENCRAFT_ARTCRAFT_INFERENCE === "true";
 const connectors = providerPilot || artcraft;
 const stripe = stagesStripeCheckout(process.env.TOKENCRAFT_STRIPE_CHECKOUT);
 const busyGateway = connectors || stripe;
+const disableByokAndWorkflows = process.env.TOKENCRAFT_DISABLE_BYOK_AND_WORKFLOWS !== "false";
 const catalog = providerPilot
   ? JSON.stringify(JSON.parse(readFileSync(new URL("provider-pilot.json", import.meta.url), "utf8")))
   : undefined;
+const mcpClients = [{
+  client_id: "tokencraft-codex",
+  name: "Codex",
+  redirect_uris: ["http://127.0.0.1:37653/callback"],
+}];
 
 console.log(JSON.stringify({
   name: "tokencraft-console",
@@ -79,6 +87,8 @@ console.log(JSON.stringify({
     TOKENCRAFT_CRAFT_IDENTITY_ORIGIN: privateUrl.origin,
     TOKENCRAFT_CRAFT_IDENTITY_ISSUER: issuer.href,
     TOKENCRAFT_CRAFT_IDENTITY_VPC_SERVICE_ID: bingoService,
+    TOKENCRAFT_DISABLE_BYOK_AND_WORKFLOWS: disableByokAndWorkflows ? "true" : undefined,
+    TOKENCRAFT_MCP_CLIENTS: JSON.stringify(mcpClients),
   },
   vpc_services: [{ binding: "TOKENCRAFT_CRAFT_IDENTITY_SERVICE", service_id: bingoService }],
   triggers: { crons: busyGateway ? ["* * * * *"] : [] },
