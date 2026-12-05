@@ -24,17 +24,16 @@ export function tokenCraftLoginPath(destination?: string) {
 export async function startArtcraftSignIn(
   returnTo: string,
   link = false,
-  options: { signal?: AbortSignal; prompt?: "login" | "create"; replace?: boolean; verifyEmail?: boolean } = {},
+  options: { signal?: AbortSignal; intent?: "register"; reauthenticate?: boolean; replace?: boolean; verifyEmail?: boolean } = {},
 ) {
-  const { authorization_url } = await api.startArtcraft(returnTo, link, options.signal, options.verifyEmail);
+  const { authorization_url } = await api.startArtcraft(returnTo, link, options);
   if (options.signal?.aborted) return;
   const destination = new URL(authorization_url);
   const loopback = import.meta.env.DEV && destination.protocol === "http:"
     && ["localhost", "127.0.0.1", "[::1]"].includes(destination.hostname);
-  if (destination.protocol !== "https:" && !loopback) {
+  if ((destination.protocol !== "https:" && !loopback) || destination.username || destination.password || destination.hash) {
     throw new Error("The ArtCraft ID sign-in link was invalid. Try again.");
   }
-  if (options.prompt) destination.searchParams.set("prompt", options.prompt);
   if (options.replace) window.location.replace(destination.href);
   else window.location.assign(destination.href);
 }

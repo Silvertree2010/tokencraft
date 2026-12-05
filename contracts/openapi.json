@@ -1882,7 +1882,7 @@
             }
           },
           "400": {
-            "description": "Invalid return path"
+            "description": "Invalid return path or incompatible sign-in options"
           },
           "401": {
             "description": "Connecting a sign-in method requires a regular TokenCraft session"
@@ -10304,11 +10304,33 @@
           }
         }
       },
+      "ArtcraftIntent": {
+        "type": "string",
+        "enum": [
+          "sign-in",
+          "register"
+        ]
+      },
       "ArtcraftStart": {
         "type": "object",
         "properties": {
+          "intent": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ArtcraftIntent",
+                "description": "The entry point to open at the shared ArtCraft ID provider. Defaults to sign-in."
+              }
+            ]
+          },
           "link": {
             "type": "boolean"
+          },
+          "reauthenticate": {
+            "type": "boolean",
+            "description": "Require fresh authentication for sign-in."
           },
           "return_to": {
             "type": [

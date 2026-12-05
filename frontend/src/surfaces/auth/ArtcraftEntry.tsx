@@ -6,24 +6,30 @@ import { artcraftNotice, startArtcraftSignIn, tokenCraftLoginPath } from "@/lib/
 import { gatewayEnabled } from "@/lib/gateway";
 import { AuthCard } from "./AuthCard";
 
-export function ArtcraftEntry({ destination, children }: { destination: string; children: ReactNode }) {
+export function ArtcraftEntry({ destination, register = false, children }: {
+  destination: string; register?: boolean; children: ReactNode;
+}) {
   const [params] = useSearchParams();
   const status = params.get("artcraft");
   if (!gatewayEnabled) return children;
 
   return (
-    <ArtcraftRedirect key={JSON.stringify([destination, status])} destination={destination} notice={artcraftNotice(status)}>
+    <ArtcraftRedirect key={JSON.stringify([destination, status, register])} destination={destination}
+      notice={artcraftNotice(status)} register={register}>
       {children}
     </ArtcraftRedirect>
   );
 }
 
-function ArtcraftRedirect({ destination, notice, children }: {
+type EntryAction = "sign-in" | "register" | "reauthenticate";
+
+function ArtcraftRedirect({ destination, notice, register, children }: {
   destination: string;
   notice: string | null;
+  register: boolean;
   children: ReactNode;
 }) {
-  const [attempt, setAttempt] = useState<{ prompt?: "login" | "create" } | null>(notice ? null : {});
+  const [attempt, setAttempt] = useState<{ action: EntryAction } | null>(notice ? null : { action: register ? "register" : "sign-in" });
   const [phase, setPhase] = useState<"local" | "unavailable" | null>(null);
 
   useEffect(() => {
@@ -31,9 +37,10 @@ function ArtcraftRedirect({ destination, notice, children }: {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
 
-    async function openArtcraft(prompt?: "login" | "create") {
+    async function openArtcraft(action: EntryAction) {
       try {
-        await startArtcraftSignIn(destination, false, { signal, prompt, replace: true });
+        await startArtcraftSignIn(destination, false, { signal, replace: true,
+          intent: action === "register" ? "register" : undefined, reauthenticate: action === "reauthenticate" });
       } catch (error) {
         if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 503)) throw error;
         const { enabled } = await api.artcraftAvailability(signal).catch((failure: unknown) => {
@@ -46,7 +53,7 @@ function ArtcraftRedirect({ destination, notice, children }: {
       }
     }
 
-    void openArtcraft(attempt.prompt).catch(() => {
+    void openArtcraft(attempt.action).catch(() => {
       if (!controller.signal.aborted) setPhase("unavailable");
     });
     return () => controller.abort();
@@ -58,10 +65,12 @@ function ArtcraftRedirect({ destination, notice, children }: {
     return <span className="sr-only" role="status">Loading sign-in</span>;
   }
 
-  function retry(prompt?: "login" | "create") {
+  function retry(action: EntryAction) {
     setPhase(null);
-    setAttempt({ prompt });
+    setAttempt({ action });
   }
+
+  const retryAction = attempt?.action ?? (register ? "register" : "reauthenticate");
 
   return (
     <AuthCard
@@ -75,12 +84,12 @@ function ArtcraftRedirect({ destination, notice, children }: {
       <p role="alert" className="text-sm text-muted">
         {phase === "unavailable" ? "ArtCraft ID is temporarily unavailable. Try again." : notice}
       </p>
-      <Button type="button" className="w-full" onClick={() => retry(notice ? "login" : undefined)}>
-        {notice ? "Try another sign-in method" : "Try again"}
+      <Button type="button" className="w-full" onClick={() => retry(retryAction)}>
+        {notice && !register && phase !== "unavailable" ? "Try another sign-in method" : "Try again"}
       </Button>
       {notice && (
-        <Button type="button" variant="outline" className="w-full" onClick={() => retry("create")}>
-          Register a Craft account
+        <Button type="button" variant="outline" className="w-full" onClick={() => retry(register ? "sign-in" : "register")}>
+          {register ? "Sign in with ArtCraft ID" : "Register a Craft account"}
         </Button>
       )}
     </AuthCard>

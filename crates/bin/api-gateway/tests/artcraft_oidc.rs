@@ -137,6 +137,7 @@ async fn start_action(app: &Router, fixture: &Fixture, link: bool, verify: bool,
   assert_eq!(params["code_challenge_method"], "S256");
   assert_eq!(params["scope"], "openid email");
   assert_eq!(params.get("max_age").map(String::as_str), (link || verify).then_some("0"));
+  assert_eq!(params.get("prompt").map(String::as_str), (link || verify).then_some("login"));
   assert_eq!(params.get("kc_action").map(String::as_str), verify.then_some("VERIFY_EMAIL"));
   Attempt {
     callback: format!("{CALLBACK}?state={}&code=fixture-code", params["state"]),
@@ -209,6 +210,25 @@ async fn verified_sign_in_and_explicit_account_linking() {
     send(&app, start_request(CONSOLE, RETURN, true, None)).await.status(),
     StatusCode::UNAUTHORIZED
   );
+
+  let mut conflicting = post(START, json!({"intent": "register", "reauthenticate": true}), None);
+  conflicting.headers_mut().insert(header::ORIGIN, CONSOLE.parse().unwrap());
+  assert_eq!(send(&app, conflicting).await.status(), StatusCode::BAD_REQUEST);
+
+  let mut register = post(START, json!({"return_to": RETURN, "intent": "register"}), None);
+  register.headers_mut().insert(header::ORIGIN, CONSOLE.parse().unwrap());
+  let register = send(&app, register).await;
+  assert_eq!(register.status(), StatusCode::OK);
+  let binding = register.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
+  let body = body_json(register).await;
+  let url = reqwest::Url::parse(body["authorization_url"].as_str().unwrap()).unwrap();
+  let params: HashMap<_, _> = url.query_pairs().into_owned().collect();
+  assert_eq!(params["prompt"], "create");
+  assert_eq!(params["code_challenge_method"], "S256");
+  assert!(!params.contains_key("max_age"));
+  let cancelled = send(&app, get(&format!("{CALLBACK}?state={}&error=access_denied", params["state"]), Some(&binding))).await;
+  assert_eq!(cancelled.headers()[header::LOCATION], format!("{CONSOLE}/signup?artcraft=cancelled&redirect_to=%2Fconnect%3Ftab%3Dkeys"));
+  assert!(session_cookie(&cancelled).is_none());
 
   let email = unique_email();
   let first = start(&app, &fixture, false, None).await;

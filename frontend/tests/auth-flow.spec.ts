@@ -10,8 +10,12 @@ async function mockIdentity(page: Page, enabled = true) {
   await page.route("**/v1/auth/me", route => route.fulfill({ status: 401, json: {} }));
   await page.route("**/v1/auth/craft", route => route.fulfill({ json: { enabled } }));
   await page.route("**/v1/auth/craft/start", route => {
-    starts.push(route.request().postDataJSON());
-    return enabled ? route.fulfill({ json: { authorization_url: authorizationUrl } })
+    const request = route.request().postDataJSON();
+    starts.push(request);
+    const url = new URL(authorizationUrl);
+    if (request.intent === "register") url.searchParams.set("prompt", "create");
+    if (request.reauthenticate || request.verify_email) url.searchParams.set("prompt", "login");
+    return enabled ? route.fulfill({ json: { authorization_url: url.href } })
       : route.fulfill({ status: 503, json: {} });
   });
   await page.route("https://auth.craft.test/**", route => route.fulfill({ body: "Craft sign-in" }));
@@ -22,21 +26,31 @@ async function expectHandoff(page: Page, starts: unknown[], prompt?: "login" | "
   const expected = new URL(authorizationUrl);
   if (prompt) expected.searchParams.set("prompt", prompt);
   await expect(page).toHaveURL(expected.href);
-  expect(starts).toEqual([{ return_to: returnTo, link: false }]);
+  const action = prompt === "create" ? { intent: "register" } : prompt === "login" ? { reauthenticate: true } : {};
+  expect(starts).toEqual([{ return_to: returnTo, link: false, ...action }]);
 }
 
 for (const entry of ["/login", "/signup"]) {
-  test(`${entry} takes the visitor directly to shared sign-in`, async ({ page }) => {
+  test(`${entry} takes the visitor directly to the matching ArtCraft ID form`, async ({ page }) => {
     const starts = await mockIdentity(page);
     const availability: string[] = [];
     page.on("request", request => {
       if (new URL(request.url()).pathname === "/v1/auth/craft") availability.push(request.url());
     });
     await page.goto(`${entry}?${redirectQuery}`);
-    await expectHandoff(page, starts);
+    await expectHandoff(page, starts, entry === "/signup" ? "create" : undefined);
     expect(availability).toEqual([]);
   });
 }
+
+test("retrying cancelled registration stays on the shared registration path", async ({ page }) => {
+  const starts = await mockIdentity(page);
+  await page.goto(`/signup?artcraft=cancelled&${redirectQuery}`);
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(starts).toEqual([]);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expectHandoff(page, starts, "create");
+});
 
 test("a slow handoff does not show an interstitial", async ({ page }) => {
   const starts = await mockIdentity(page);
@@ -97,7 +111,7 @@ test("the local signup form stays available when shared sign-in is disabled", as
   await page.goto(`/signup?${redirectQuery}`);
   await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Create account" })).toBeVisible();
-  expect(starts).toEqual([{ return_to: returnTo, link: false }]);
+  expect(starts).toEqual([{ return_to: returnTo, link: false, intent: "register" }]);
 });
 
 test("an unverified ArtCraft user reaches onboarding and can start email verification", async ({ page }) => {
@@ -116,6 +130,6 @@ test("an unverified ArtCraft user reaches onboarding and can start email verific
   await expect(page.getByRole("heading", { name: "Get your API key" })).toBeVisible();
   await expect(page.getByText(`Confirm ${email}.`)).toBeVisible();
   await page.getByRole("button", { name: "Verify with ArtCraft ID" }).click();
-  await expect(page).toHaveURL(authorizationUrl);
+  await expect(page).toHaveURL(authorizationUrl + "&prompt=login");
   expect(starts).toEqual([{ return_to: returnTo, link: false, verify_email: true }]);
 });
