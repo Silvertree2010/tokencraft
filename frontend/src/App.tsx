@@ -45,6 +45,7 @@ const Overview = lazy(() => import("@/surfaces/dashboard/Overview"));
 const Requests = lazy(() => import("@/surfaces/dashboard/Requests"));
 const GatewayRequestsLayout = lazy(() => import("@/surfaces/dashboard/GatewayRequestsLayout"));
 const GatewayRequests = lazy(() => import("@/surfaces/dashboard/GatewayRequests"));
+const RequestLibrary = lazy(() => import("@/surfaces/requests/RequestLibrary"));
 const Providers = lazy(() => import("@/surfaces/dashboard/Providers"));
 const Projects = lazy(() => import("@/surfaces/projects/Projects"));
 const Workflows = lazy(() => import("@/surfaces/workflows/WorkflowsPage"));
@@ -200,6 +201,7 @@ export default function App() {
           {gatewayEnabled ? (
             <Route path="/dashboard/:accountId?/requests" element={<GatewayRequestsLayout />}>
               <Route index element={<GatewayRequests />} />
+              <Route path="library" element={<RequestLibrary />} />
               <Route path="exports" element={<Exports />} />
             </Route>
           ) : <Route path="/dashboard/:accountId?/requests" element={<Requests />} />}
