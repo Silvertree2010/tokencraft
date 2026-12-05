@@ -33,13 +33,15 @@ TokenCraft assigns its own execution trace ID and records the caller's trace and
 
 Use `GET /v1/requests?trace_id=<trace-id>` to find requests by either execution or caller trace ID. The regular project and client permissions apply.
 
+## Browse generated results
+
+In **Requests → Library**, browse successful generations for the selected project. Open a result to preview it, download its files, or jump to its request. The history entry stays visible when its output expires or is removed. The Library offers retrieval for available archived outputs when [request content retention](chat-history.md) is configured.
+
 ## Find requests with warnings
 
 Add `diagnostic=warnings` to `GET /v1/requests` for requests with an unconfirmed outcome, a provider availability retry, a compute dispatch warning, or an expired lease among the latest 50 webhook delivery attempts. Use `diagnostic=failed_or_warning` to also include failed requests. Other filters still apply, including client, date, and status. The response echoes the applied diagnostic. Keep the same filters when following `next_after`.
 
 The Requests console uses the same server-side filter. Use `client.list({ diagnostic: "warnings" })` in TypeScript or `client.list_diagnostic(filters, RequestDiagnostic::Warnings)` in Rust.
-
-In **Requests → Library**, browse successful generations for the selected project. Open a result to preview it, download its files, or jump to its request. The Library also offers retrieval for archived outputs when [request content retention](chat-history.md) is configured.
 
 Use **Requests → Generation jobs** to inspect jobs across the selected organization. Return to **History** for request traces in the selected project.
 

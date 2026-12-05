@@ -27,7 +27,7 @@ function Library({ scope, boundClient }: { scope: ProjectScope; boundClient: str
   const filters = useMemo<HistoryFilters>(() => ({ status: "succeeded", client_ref: boundClient ?? undefined }), [boundClient]);
   const library = useRequestHistory(scope, filters);
   const [expanded, setExpanded] = useState<string>();
-  const rows = library.rows.filter((row) => row.status === "succeeded" && row.upstream && !row.content_removed_at);
+  const rows = library.rows.filter((row) => row.status === "succeeded" && row.upstream);
   const historyUrl = withProject(withScope("/requests"), scope.project_id);
   const paginated = library.page > 1 || Boolean(library.history?.next_after);
 
@@ -77,6 +77,7 @@ function ResultCard({ row, scope, historyUrl, expanded, onToggle }: {
           <span className="block wrap-break-word text-sm font-semibold">{catalogModelName(row.model) ?? row.model}</span>
           <span className="block wrap-break-word text-xs text-muted">
             {providerLabel(row.provider)} · <time dateTime={row.created_at}>{dateFormat.format(new Date(row.created_at))}</time> · {row.id}
+            {row.content_removed_at && " · Output unavailable"}
           </span>
         </span>
         <ChevronDown className={`h-4 w-4 shrink-0 ${expanded ? "rotate-180" : ""}`} aria-hidden />
@@ -93,6 +94,9 @@ function ResultCard({ row, scope, historyUrl, expanded, onToggle }: {
 }
 
 function LibraryOutput({ row, scope }: { row: Trace; scope: ProjectScope }) {
+  if (row.content_removed_at) {
+    return <p role="status" className="text-sm text-muted">The saved output expired or was removed.</p>;
+  }
   const retained = <ChatHistoryPanel scope={scope} id={row.id} status={row.status} outputOnly
     fallback={<p role="status" className="text-sm text-muted">This result is no longer available.</p>} />;
   const expiresAt = row.upstream?.result_expires_at;
