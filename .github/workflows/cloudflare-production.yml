@@ -1,6 +1,10 @@
 name: Cloudflare production
 
 on:
+  workflow_run:
+    workflows: [Container smoke]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       gateway_image:
@@ -35,6 +39,7 @@ on:
           - paused
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -43,7 +48,12 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.repository == 'storytold/tokencraft' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'storytold/tokencraft' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch == 'main'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -51,54 +61,132 @@ jobs:
       PRODUCTION_ORIGIN: https://tokencraft-console.brandon-396.workers.dev
       WRANGLER_VERSION: 4.170.0
       WRANGLER_SEND_METRICS: "false"
-      TOKENCRAFT_DISABLE_BYOK_AND_WORKFLOWS: ${{ inputs.disable_byok_and_workflows }}
-      TOKENCRAFT_GATEWAY_SOURCE_REVISION: ${{ inputs.gateway_revision || github.sha }}
+      RELEASE_REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
+      - name: Check that the release is still current
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_REVISION" =~ ^[a-f0-9]{40}$ ]]
+          remote_main=$(git ls-remote --exit-code https://github.com/storytold/tokencraft.git refs/heads/main)
+          read -r revision _ <<< "$remote_main"
+          if [[ "$revision" == "$RELEASE_REVISION" ]]; then
+            echo 'current=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'A newer commit is already on main. Skipping this release.'
+          fi
       - uses: actions/checkout@v4
+        if: steps.release.outputs.current == 'true'
         with:
+          ref: ${{ env.RELEASE_REVISION }}
           persist-credentials: false
       - uses: actions/setup-node@v4
+        if: steps.release.outputs.current == 'true'
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Resolve the inference and Stripe settings
+      - name: Plan the release and preserve the live settings
+        id: plan
+        if: steps.release.outputs.current == 'true'
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          INFERENCE_PROFILE: ${{ inputs.inference_profile }}
+          INFERENCE_PROFILE: ${{ inputs.inference_profile || 'preserve' }}
           STRIPE_CHECKOUT: ${{ inputs.stripe_checkout || 'preserve' }}
+          MANUAL_GATEWAY_IMAGE: ${{ inputs.gateway_image }}
+          MANUAL_GATEWAY_REVISION: ${{ inputs.gateway_revision }}
+          MANUAL_DISABLE_BYOK_AND_WORKFLOWS: ${{ inputs.disable_byok_and_workflows }}
         run: |
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN"
-          if [[ "$INFERENCE_PROFILE" == preserve || "$STRIPE_CHECKOUT" == preserve ]]; then
+          gateway_revision=${MANUAL_GATEWAY_REVISION:-$RELEASE_REVISION}
+          gateway_image=$MANUAL_GATEWAY_IMAGE
+          disabled=$MANUAL_DISABLE_BYOK_AND_WORKFLOWS
+          rollout=gradual
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run || "$INFERENCE_PROFILE" == preserve ||
+                "$STRIPE_CHECKOUT" == preserve || "$gateway_revision" != "$RELEASE_REVISION" ]]; then
+            version_file=$(mktemp)
+            trap 'rm -f "$version_file"' EXIT
             version=$(npx --yes "wrangler@$WRANGLER_VERSION" deployments list --name tokencraft-console --json |
               node deploy/cloudflare/production-profile.mjs active-version)
-            settings=$(npx --offline --yes "wrangler@$WRANGLER_VERSION" versions view "$version" --name tokencraft-console --json |
-              node deploy/cloudflare/production-profile.mjs "$INFERENCE_PROFILE" "$STRIPE_CHECKOUT")
+            npx --offline --yes "wrangler@$WRANGLER_VERSION" versions view "$version" --name tokencraft-console --json > "$version_file"
+            settings=$(node deploy/cloudflare/production-profile.mjs "$INFERENCE_PROFILE" "$STRIPE_CHECKOUT" < "$version_file")
             printf 'TOKENCRAFT_EXPECTED_WORKER_VERSION=%s\n%s\n' "$version" "$settings" >> "$GITHUB_ENV"
           else
             node deploy/cloudflare/production-profile.mjs "$INFERENCE_PROFILE" "$STRIPE_CHECKOUT" >> "$GITHUB_ENV"
           fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run || "$gateway_revision" != "$RELEASE_REVISION" ]]; then
+            live_revision=$(jq -er '.resources.bindings[] | select(.name == "SOURCE_REVISION" and .type == "plain_text") | .text' "$version_file")
+            live_image=$(jq -er '.resources.bindings[] | select(.name == "TOKENCRAFT_GATEWAY_IMAGE" and .type == "plain_text") | .text' "$version_file")
+            [[ "$live_revision" =~ ^[a-f0-9]{40}$ ]]
+            [[ "$live_image" =~ ^registry\.cloudflare\.com/"$CLOUDFLARE_ACCOUNT_ID"/tokencraft-gateway@sha256:[a-f0-9]{64}$ ]]
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            disabled=$(curl -fsS --max-time 20 "$PRODUCTION_ORIGIN/v1/features" | jq -er '
+              if .byok == false and .workflows == false then "true"
+              elif .byok == true and .workflows == true then "false"
+              else error("Unexpected live feature settings") end')
+            git fetch --no-tags --depth=1 origin "$live_revision"
+            plan=$(node deploy/cloudflare/production-release.mjs "$live_revision" "$RELEASE_REVISION")
+            case "$plan" in
+              reuse)
+                gateway_revision=$live_revision
+                gateway_image=$live_image
+                rollout=none
+                ;;
+              gateway)
+                echo 'needs_image=true' >> "$GITHUB_OUTPUT"
+                ;;
+              database)
+                echo '::error::Use the documented database rollout procedure and dispatch Cloudflare production after applying the migration or grant changes.'
+                exit 1
+                ;;
+              *) exit 1 ;;
+            esac
+          elif [[ "$gateway_revision" != "$RELEASE_REVISION" ]]; then
+            test "$gateway_revision" = "$live_revision"
+            test "$gateway_image" = "$live_image"
+            rollout=none
+          fi
+          printf 'GATEWAY_IMAGE=%s\nTOKENCRAFT_GATEWAY_SOURCE_REVISION=%s\nTOKENCRAFT_DISABLE_BYOK_AND_WORKFLOWS=%s\nCONTAINERS_ROLLOUT=%s\n' \
+            "$gateway_image" "$gateway_revision" "$disabled" "$rollout" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        if: steps.plan.outputs.needs_image == 'true'
+        with:
+          name: tokencraft-published-gateway-${{ github.event.workflow_run.run_attempt }}
+          path: ${{ runner.temp }}/gateway-release
+          repository: ${{ github.repository }}
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
       - name: Build and validate the production package
+        if: steps.release.outputs.current == 'true'
         env:
-          TOKENCRAFT_SOURCE_REVISION: ${{ github.sha }}
+          TOKENCRAFT_SOURCE_REVISION: ${{ env.RELEASE_REVISION }}
           TOKENCRAFT_REQUIRE_SOURCE_REVISION: "1"
           VITE_API_BASE_URL: ""
           VITE_TOKENCRAFT_STATIC_PREVIEW: "false"
-          GATEWAY_IMAGE: ${{ inputs.gateway_image }}
+          NEEDS_IMAGE: ${{ steps.plan.outputs.needs_image }}
         run: |
+          set -euo pipefail
+          if [[ "$NEEDS_IMAGE" == true ]]; then
+            GATEWAY_IMAGE=$(jq -er --arg revision "$RELEASE_REVISION" '
+              select(.source_revision == $revision) | .image' "$RUNNER_TEMP/gateway-release/published-gateway.json")
+          fi
           [[ "$TOKENCRAFT_GATEWAY_SOURCE_REVISION" =~ ^[a-f0-9]{40}$ ]]
-          if [[ "$TOKENCRAFT_GATEWAY_SOURCE_REVISION" != "$GITHUB_SHA" ]]; then
+          if [[ "$TOKENCRAFT_GATEWAY_SOURCE_REVISION" != "$RELEASE_REVISION" ]]; then
             git fetch --no-tags --depth=1 origin "$TOKENCRAFT_GATEWAY_SOURCE_REVISION"
           fi
           npm --prefix frontend ci --ignore-scripts
           npm --prefix frontend run build
           node scripts/console_security_headers.mjs --cloudflare > frontend/dist/_headers
-          node deploy/cloudflare/production-config.mjs "$GATEWAY_IMAGE" "$GITHUB_SHA" \
+          node deploy/cloudflare/production-config.mjs "$GATEWAY_IMAGE" "$RELEASE_REVISION" \
             "$TOKENCRAFT_GATEWAY_SOURCE_REVISION" > "$RUNNER_TEMP/wrangler.json"
-          npx --yes "wrangler@$WRANGLER_VERSION" deploy --config "$RUNNER_TEMP/wrangler.json" --dry-run
+          npx --yes "wrangler@$WRANGLER_VERSION" deploy --config "$RUNNER_TEMP/wrangler.json" \
+            --containers-rollout "$CONTAINERS_ROLLOUT" --dry-run
       - name: Publish and verify the production release
+        if: steps.release.outputs.current == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         shell: bash
@@ -107,7 +195,10 @@ jobs:
           test -n "$CLOUDFLARE_API_TOKEN"
           remote_main=$(git ls-remote --exit-code origin refs/heads/main)
           read -r revision _ <<< "$remote_main"
-          test "$revision" = "$GITHUB_SHA"
+          if [[ "$revision" != "$RELEASE_REVISION" ]]; then
+            echo 'A newer commit is already on main. Skipping this release.'
+            exit 0
+          fi
           stripe_secrets=$(node --input-type=module -e '
             import { stripeCheckoutSecrets } from "./deploy/cloudflare/gateway-runtime.mjs";
             console.log(JSON.stringify(stripeCheckoutSecrets));
@@ -131,18 +222,24 @@ jobs:
               exit 1
             fi
           fi
+          flags=(--containers-rollout "$CONTAINERS_ROLLOUT")
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            flags+=(--keep-vars)
+          fi
           # Wrangler's dashboard diff can contain plaintext variable values.
           WRANGLER_LOG=error WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/production-deploy.jsonl" \
             npx --offline --yes "wrangler@$WRANGLER_VERSION" deploy \
-            --config "$RUNNER_TEMP/wrangler.json" --message "TokenCraft $GITHUB_SHA"
+            --config "$RUNNER_TEMP/wrangler.json" --message "TokenCraft $RELEASE_REVISION" "${flags[@]}"
           jq -r 'select(.type == "deploy") | "Uploaded Worker version \(.version_id)"' "$RUNNER_TEMP/production-deploy.jsonl"
           for attempt in {1..12}; do
             if curl -fsS --max-time 55 -D "$RUNNER_TEMP/production-ready.headers" "$PRODUCTION_ORIGIN/ready" |
               jq -e '.ready == true' >/dev/null &&
               awk -v revision="$TOKENCRAFT_GATEWAY_SOURCE_REVISION" 'tolower($1) == "tokencraft-source-revision:" {sub(/\r$/, "", $2); if ($2 == revision) found = 1} END {exit !found}' \
-                "$RUNNER_TEMP/production-ready.headers"; then
+                "$RUNNER_TEMP/production-ready.headers" &&
+              curl -fsS --max-time 20 "$PRODUCTION_ORIGIN/release.json" |
+                jq -e --arg revision "$RELEASE_REVISION" '.source_revision == $revision' >/dev/null; then
               bash scripts/smoke_hosted_console.sh "$PRODUCTION_ORIGIN" "$PRODUCTION_ORIGIN" \
-                "$GITHUB_SHA" frontend/dist/release.json
+                "$RELEASE_REVISION" frontend/dist/release.json
               curl -fsS --max-time 15 "$PRODUCTION_ORIGIN/v1/catalog/offers" |
                 jq -e --arg pilot "$TOKENCRAFT_PROVIDER_PILOT" --arg artcraft "$TOKENCRAFT_ARTCRAFT_INFERENCE" \
                   --slurpfile profile deploy/cloudflare/artcraft-inference.json \
@@ -170,5 +267,5 @@ jobs:
             fi
             sleep 5
           done
-          echo '::error::The Cloudflare gateway did not report readiness.'
+          echo '::error::The Cloudflare gateway or console did not report the expected release.'
           exit 1

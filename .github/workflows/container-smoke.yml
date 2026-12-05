@@ -153,7 +153,8 @@ jobs:
                          console_dir=Path(os.environ["TOKENCRAFT_CONSOLE_DIR"]))
           PY
       - name: Publish the verified gateway image to Cloudflare
-        if: github.repository == 'storytold/tokencraft' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish_cloudflare
+        id: publish_gateway
+        if: github.repository == 'storytold/tokencraft' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_cloudflare))
         shell: bash
         env:
           CLOUDFLARE_ACCOUNT_ID: 396ddf89dc0e00d773764ac6baa669bd
@@ -163,10 +164,31 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN"
+          remote_main=$(git ls-remote --exit-code origin refs/heads/main)
+          read -r revision _ <<< "$remote_main"
+          if [[ "$revision" != "$GITHUB_SHA" ]]; then
+            echo 'A newer commit is already on main. Skipping the registry publish.'
+            exit 0
+          fi
           test "$(docker image inspect --format '{{.Id}}' tokencraft-gateway:ci)" = "$TESTED_GATEWAY_ID"
           tag="tokencraft-gateway:$GITHUB_SHA"
           docker tag tokencraft-gateway:ci "$tag"
           npx --yes wrangler@4.170.0 containers push "$tag"
+          registry_repository="registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/tokencraft-gateway"
+          image=$(docker image inspect --format '{{json .RepoDigests}}' "$registry_repository:$GITHUB_SHA" |
+            jq -er --arg prefix "$registry_repository@" '
+              [.[] | select(startswith($prefix)) | select(test("@sha256:[0-9a-f]{64}$"))] | unique |
+              select(length == 1) | .[0]')
+          jq -n --arg image "$image" --arg revision "$GITHUB_SHA" \
+            '{image: $image, source_revision: $revision}' > "$RUNNER_TEMP/published-gateway.json"
+          printf 'published=true\n' >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.publish_gateway.outputs.published == 'true'
+        with:
+          name: tokencraft-published-gateway-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/published-gateway.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Retain the tested console release manifest
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4

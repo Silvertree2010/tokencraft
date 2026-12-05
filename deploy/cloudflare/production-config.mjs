@@ -1,8 +1,8 @@
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { gatewayRoutes } from "./production-routes.mjs";
 import { stagesStripeCheckout } from "./gateway-runtime.mjs";
+import { compareRelease } from "./production-release.mjs";
 
 const [image, revision, gatewayRevision = revision] = process.argv.slice(2);
 const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
@@ -14,21 +14,8 @@ if (!/^[a-f0-9]{32}$/.test(accountId ?? "") ||
   throw new Error("Set CLOUDFLARE_ACCOUNT_ID and pass the pinned gateway image and full source revision");
 }
 
-if (gatewayRevision !== revision) {
-  const changes = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", gatewayRevision, revision], {
-    cwd: fileURLToPath(new URL("../../", import.meta.url)),
-    encoding: "utf8",
-  }).split("\0").filter(Boolean);
-  const releaseFiles = new Set([
-    "deploy/cloudflare/gateway-runtime.mjs",
-    "deploy/cloudflare/gateway-runtime.test.mjs",
-    "deploy/cloudflare/production-config.mjs",
-    "scripts/smoke_hosted_console.sh",
-    "scripts/test_smoke_hosted_console.py",
-  ]);
-  if (changes.some((path) => !path.startsWith("frontend/") && !path.startsWith("docs/") && !releaseFiles.has(path))) {
-    throw new Error("Reuse a production gateway only when gateway image inputs are unchanged");
-  }
+if (gatewayRevision !== revision && compareRelease(gatewayRevision, revision) !== "reuse") {
+  throw new Error("Reuse a production gateway only when gateway image inputs are unchanged");
 }
 
 const assets = new URL("../../frontend/dist/", import.meta.url);
