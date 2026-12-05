@@ -163,13 +163,27 @@ jobs:
           WRANGLER_SEND_METRICS: "false"
         run: |
           set -euo pipefail
-          test -n "$CLOUDFLARE_API_TOKEN"
           remote_main=$(git ls-remote --exit-code origin refs/heads/main)
           read -r revision _ <<< "$remote_main"
           if [[ "$revision" != "$GITHUB_SHA" ]]; then
             echo 'A newer commit is already on main. Skipping the registry publish.'
             exit 0
           fi
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            readiness_headers=$(mktemp)
+            trap 'rm -f "$readiness_headers"' EXIT
+            curl -fsS --max-time 30 -D "$readiness_headers" https://tokencraft-console.brandon-396.workers.dev/ready |
+              jq -e '.ready == true' >/dev/null
+            live_revision=$(awk 'tolower($1) == "tokencraft-source-revision:" {sub(/\r$/, "", $2); print $2}' "$readiness_headers")
+            [[ "$live_revision" =~ ^[a-f0-9]{40}$ ]]
+            git fetch --no-tags --depth=1 origin "$live_revision"
+            plan=$(node deploy/cloudflare/production-release.mjs "$live_revision" "$GITHUB_SHA")
+            if [[ "$plan" != gateway ]]; then
+              echo 'This release does not need an automatic gateway image publish.'
+              exit 0
+            fi
+          fi
+          test -n "$CLOUDFLARE_API_TOKEN"
           test "$(docker image inspect --format '{{.Id}}' tokencraft-gateway:ci)" = "$TESTED_GATEWAY_ID"
           tag="tokencraft-gateway:$GITHUB_SHA"
           docker tag tokencraft-gateway:ci "$tag"
