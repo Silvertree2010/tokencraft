@@ -21,6 +21,9 @@ export default function GatewayRequestsLayout() {
       <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1 border-b border-border">
         <nav aria-label="Requests navigation" className="flex flex-wrap gap-2">
           <NavLink to={withProject(withScope("/requests"), project?.id)} end className={linkClass}>History</NavLink>
+          {project?.role !== "billing_viewer" && (
+            <NavLink to={withProject(withScope("/requests/library"), project?.id)} end className={linkClass}>Library</NavLink>
+          )}
           {project?.role === "admin" && (
             <NavLink to={withProject(withScope("/requests/exports"), project.id)} end className={linkClass}>Exports</NavLink>
           )}
