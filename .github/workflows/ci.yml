@@ -269,6 +269,7 @@ jobs:
       - name: Check the published catalog, API contract, and console manifest
         run: |
           cmp ../catalog/artcraft-v1.json dist/catalog/artcraft-v1.json
+          test ! -e dist/catalog/artcraft-models.json
           cmp ../contracts/openapi.json dist/docs/openapi.json
           index_digest=$(openssl dgst -sha256 -r < dist/index.html | cut -d' ' -f1)
           jq -e --arg sha "$GITHUB_SHA" --arg digest "$index_digest" \

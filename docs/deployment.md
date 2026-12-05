@@ -164,8 +164,7 @@ Verify the bindings with the [catalog preflight](provider-connectors.md#check-ca
 
 ### Enable ArtCraft inference presets
 
-The public **ArtCraft models and pricing** page ships with the hosted console.
-To also enable generation for the reviewed [fal and Kinovi presets](../deploy/cloudflare/artcraft-inference.json),
+To enable generation for the reviewed [fal and Kinovi presets](../deploy/cloudflare/artcraft-inference.json),
 set the encrypted Worker secret `TOKENCRAFT_PROVIDER_CREDENTIAL_KEY` to an independently
 generated 32-byte hex value and retain it for the life of the credential vault.
 Select `artcraft` or `both` when dispatching **Cloudflare production** or set
@@ -173,7 +172,7 @@ Select `artcraft` or `both` when dispatching **Cloudflare production** or set
 presets use the customer's provider key and the provider bills that account.
 The `both` profile also enables the existing managed fal offer.
 
-Start by checking the hosted inventory, readiness, and available offer IDs.
+Start by checking gateway readiness and the offer IDs at `GET /v1/catalog/offers`.
 In a test account, use **Settings → Connected providers** with a dedicated
 provider test key, then quote and submit a preset in Playground. Check the
 receipt, result and funding record. Keep the same bindings and credential key
