@@ -495,10 +495,13 @@ export const api = {
   artcraftAvailability: (signal: AbortSignal) =>
     request<{ enabled: boolean }>("GET", "/v1/auth/craft", undefined, signal),
 
-  startArtcraft: (returnTo: string, link: boolean, signal?: AbortSignal, verifyEmail?: boolean) =>
+  startArtcraft: (returnTo: string, link: boolean, options: {
+    signal?: AbortSignal; verifyEmail?: boolean; intent?: "register"; reauthenticate?: boolean;
+  }) =>
     request<{ authorization_url: string }>("POST", "/v1/auth/craft/start", {
-      return_to: returnTo, link, verify_email: verifyEmail || undefined,
-    }, signal),
+      return_to: returnTo, link, verify_email: options.verifyEmail || undefined,
+      intent: options.intent, reauthenticate: options.reauthenticate || undefined,
+    }, options.signal),
 
   /** Link Google to the CURRENT user (verified server-side; 409 if linked elsewhere). */
   linkGoogle: (credential: string) =>

@@ -139,7 +139,7 @@ impl ArtcraftAuth {
     target.as_str().strip_prefix(&self.origin()).map(str::to_owned)
   }
 
-  pub fn authorization_url(&self, state: &str, verifier: &str, nonce: &str, linking: bool) -> Result<Url> {
+  pub fn authorization_url(&self, state: &str, verifier: &str, nonce: &str, reauthenticate: bool) -> Result<Url> {
     let mut url = self.endpoint("auth")?;
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier));
     url.query_pairs_mut().extend_pairs([
@@ -152,8 +152,8 @@ impl ArtcraftAuth {
       ("code_challenge", &challenge),
       ("code_challenge_method", "S256"),
     ]);
-    if linking {
-      url.query_pairs_mut().append_pair("max_age", "0");
+    if reauthenticate {
+      url.query_pairs_mut().extend_pairs([("max_age", "0"), ("prompt", "login")]);
     }
     Ok(url)
   }

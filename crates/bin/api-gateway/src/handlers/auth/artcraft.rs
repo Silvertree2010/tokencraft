@@ -18,6 +18,7 @@ use crate::state::AppState;
 const FLOW_COOKIE: &str = "tokencraft_artcraft_flow";
 const SETTINGS: &str = "/dashboard/user/settings";
 const VERIFY_STATE_PREFIX: &str = "verify.";
+const REGISTER_STATE_PREFIX: &str = "register.";
 
 #[derive(Serialize, ToSchema)]
 pub struct ArtcraftAvailability {
@@ -28,11 +29,23 @@ pub struct ArtcraftAvailability {
 #[serde(deny_unknown_fields)]
 pub struct ArtcraftStart {
   return_to: Option<String>,
+  /// The entry point to open at the shared ArtCraft ID provider. Defaults to sign-in.
+  intent: Option<ArtcraftIntent>,
+  /// Require fresh authentication for sign-in.
+  #[serde(default)]
+  reauthenticate: bool,
   #[serde(default)]
   link: bool,
   /// Verify the current account's email through its connected ArtCraft ID.
   #[serde(default)]
   verify_email: bool,
+}
+
+#[derive(Deserialize, PartialEq, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+enum ArtcraftIntent {
+  SignIn,
+  Register,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -64,7 +77,7 @@ pub async fn artcraft_availability(State(state): State<AppState>) -> Response {
   request_body = ArtcraftStart,
   responses(
     (status = 200, description = "ArtCraft ID authorization URL and browser binding cookie", body = ArtcraftAuthorization),
-    (status = 400, description = "Invalid return path"),
+    (status = 400, description = "Invalid return path or incompatible sign-in options"),
     (status = 401, description = "Connecting a sign-in method requires a regular TokenCraft session"),
     (status = 403, description = "Request did not originate from the console"),
     (status = 503, description = "ArtCraft ID sign-in is unavailable")
@@ -85,6 +98,10 @@ pub async fn artcraft_start(
     return Err(ApiError::BadRequest("Choose one ArtCraft ID action".into()));
   }
   let account_action = input.link || input.verify_email;
+  let registering = input.intent == Some(ArtcraftIntent::Register);
+  if registering && (account_action || input.reauthenticate) {
+    return Err(ApiError::BadRequest("Choose either registration or a sign-in action".into()));
+  }
   let initiating_session_id = if account_action {
     let auth = AuthContext::authenticate(&headers, &state).await?;
     if auth.is_impersonation() {
@@ -106,6 +123,8 @@ pub async fn artcraft_start(
   let browser = artcraft::random_parameter();
   let flow_state = if input.verify_email {
     format!("{VERIFY_STATE_PREFIX}{}", artcraft::random_parameter())
+  } else if registering {
+    format!("{REGISTER_STATE_PREFIX}{}", artcraft::random_parameter())
   } else {
     artcraft::random_parameter()
   };
@@ -116,8 +135,11 @@ pub async fn artcraft_start(
     initiating_session_id,
   };
   let mut authorization_url = provider
-    .authorization_url(&flow_state, &flow.verifier, &flow.nonce, account_action)
+    .authorization_url(&flow_state, &flow.verifier, &flow.nonce, account_action || input.reauthenticate)
     .map_err(|_| unavailable())?;
+  if registering {
+    authorization_url.query_pairs_mut().append_pair("prompt", "create");
+  }
   if input.verify_email {
     authorization_url.query_pairs_mut().append_pair("kc_action", "VERIFY_EMAIL");
   }
@@ -140,8 +162,11 @@ pub async fn artcraft_callback(
 ) -> ApiResult<Response> {
   let provider = state.artcraft.as_ref().ok_or_else(unavailable)?;
   let flow = if let (Ok(Query(query)), Some(browser)) = (&query, browser_binding(&headers)) {
-    // The action prefix is included in the digest, along with the random state and browser binding.
-    match query.state.as_deref().filter(|value| artcraft::valid_parameter(value.strip_prefix(VERIFY_STATE_PREFIX).unwrap_or(value))) {
+    // Action prefixes are included in the digest with the random state and browser binding.
+    match query.state.as_deref().filter(|value| {
+      let random = value.strip_prefix(VERIFY_STATE_PREFIX).or_else(|| value.strip_prefix(REGISTER_STATE_PREFIX));
+      artcraft::valid_parameter(random.unwrap_or(value))
+    }) {
       Some(value) => artcraft_oidc::take_flow(&state.pool, &artcraft::state_digest(value, browser)).await?,
       None => None,
     }
@@ -166,7 +191,8 @@ async fn finish(
 ) -> Response {
   let linking = flow.initiating_session_id.is_some();
   let verifying = query.state.as_deref().is_some_and(|state| state.starts_with(VERIFY_STATE_PREFIX));
-  let failed = |status| status_redirect(provider, linking, verifying, status, &flow.return_to);
+  let registering = query.state.as_deref().is_some_and(|state| state.starts_with(REGISTER_STATE_PREFIX));
+  let failed = |status| status_redirect(provider, linking, verifying, registering, status, &flow.return_to);
   let Some(code) = query
     .code
     .filter(|code| !code.is_empty() && code.len() <= 4096 && query.error.is_none())
@@ -253,11 +279,13 @@ async fn finish(
   }
 }
 
-fn status_redirect(provider: &ArtcraftAuth, linking: bool, verifying: bool, status: &str, return_to: &str) -> Response {
+fn status_redirect(provider: &ArtcraftAuth, linking: bool, verifying: bool, registering: bool, status: &str, return_to: &str) -> Response {
   let path = if verifying {
     provider.return_path(return_to).unwrap_or_else(|| SETTINGS.into())
   } else if linking {
     SETTINGS.into()
+  } else if registering && status != "link_required" {
+    "/signup".into()
   } else {
     "/login".into()
   };
