@@ -35,7 +35,7 @@ Use `GET /v1/requests?trace_id=<trace-id>` to find requests by either execution 
 
 ## Browse generated results
 
-In **Requests → Library**, browse successful generations for the selected project. Open a result to preview it, download its files, or jump to its request. The Library also offers retrieval for archived outputs when [request content retention](chat-history.md) is configured.
+In **Requests → Library**, browse successful generations for the selected project. Open a result to preview it, download its files, or jump to its request. The history entry stays visible when its output expires or is removed. The Library offers retrieval for available archived outputs when [request content retention](chat-history.md) is configured.
 
 ## Find requests with warnings
 

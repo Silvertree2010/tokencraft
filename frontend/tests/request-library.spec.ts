@@ -60,7 +60,10 @@ test("Requests Library opens scoped results and paginates into archived output",
   await tab.click();
   await expect(page).toHaveURL(library);
   await expect(tab).toHaveAttribute("aria-current", "page");
-  await expect(page.getByRole("button", { name: /Removed result/ })).toHaveCount(0);
+  const removed = page.getByRole("button", { name: /Removed result/ });
+  await expect(removed).toContainText("Output unavailable");
+  await removed.click();
+  await expect(page.getByText("The saved output expired or was removed.")).toBeVisible();
   await page.getByRole("button", { name: /Live model/ }).click();
   await expect(page.getByText("Fresh synthetic output")).toBeVisible();
   await expect(page.getByRole("link", { name: "View request" })).toHaveAttribute("href", `${history}?project_id=${project}&request_id=req_current`);
