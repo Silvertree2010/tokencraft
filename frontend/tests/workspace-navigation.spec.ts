@@ -108,7 +108,64 @@ test("account menu opens verification and personal audit activity", async ({ pag
   await expect(page.getByRole("button", { name: "Send verification email" })).toBeInViewport();
   await page.getByRole("link", { name: "My activity" }).click();
   await expect(page).toHaveURL(workspace + "/audit");
-  await expect(page.getByRole("heading", { name: "Audit log" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "My activity" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Audit log" })).toHaveCount(0);
+});
+
+test("organization audit lives under Manage and follows organization permissions", async ({ page }) => {
+  await mockWorkspace(page);
+  const accountApi = `/v1/accounts/${account}`;
+  const member = "user_operator";
+  const event = { actor_user_id: null, data: null, created_at: "2026-11-01T00:00:00Z" };
+  await page.route(`**${accountApi}/audit_logs*`, route => {
+    const before = new URL(route.request().url()).searchParams.get("before");
+    return route.fulfill({ json: before === "older" ? {
+      items: [{ ...event, id: "older", event: "member_invited" }], next_before: null,
+    } : {
+      items: [{ ...event, id: "latest", event: "api_key_created" }], next_before: "older",
+    } });
+  });
+  await page.route(`**${accountApi}/members`, route => route.fulfill({ json: {
+    members: [{ user_id: member, email: "operator@example.test", display_name: "Studio Operator", role: "owner", is_you: true, joined_at: event.created_at }],
+    your_role: "owner",
+  } }));
+  await page.route(`**${accountApi}/members/${member}/audit_logs*`, route => route.fulfill({ json: {
+    items: [{ ...event, id: "member", event: "display_name_changed", is_org_visible: true }], next_before: null,
+  } }));
+  const memberOrgAuditReads: string[] = [];
+  page.on("request", request => {
+    const pathname = new URL(request.url()).pathname;
+    if (pathname.startsWith(`/v1/accounts/${secondAccount}/`) && pathname.endsWith("/audit_logs")) {
+      memberOrgAuditReads.push(pathname);
+    }
+  });
+
+  await page.goto(workspace + "/requests?project_id=" + secondProject);
+  await expect(page.getByRole("combobox", { name: "Project", exact: true })).toContainText("Video production");
+  await expect(page.getByRole("group", { name: "Monitor", exact: true }).getByRole("link", { name: "Audit log" })).toHaveCount(0);
+  await page.getByRole("group", { name: "Manage", exact: true }).getByRole("link", { name: "Organization" }).click();
+  const sections = page.getByRole("navigation", { name: "Organization sections" });
+  const audit = sections.getByRole("link", { name: "Audit log" });
+  await audit.click();
+  await expect(page).toHaveURL(workspace + "/organization/audit?project_id=" + secondProject);
+  await expect(audit).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("heading", { name: "Organization activity" })).toBeVisible();
+  await expect(page.getByText("api key created")).toBeVisible();
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(page.getByText("member invited")).toBeVisible();
+
+  await page.getByRole("button", { name: "Members", exact: true }).click();
+  await page.getByRole("combobox", { name: "Organization member" }).click();
+  await page.getByRole("option", { name: "Studio Operator" }).click();
+  await expect(page.getByText("display name changed")).toBeVisible();
+
+  await page.getByRole("combobox", { name: "Organization", exact: true }).click();
+  await page.getByRole("option", { name: /Research organization/ }).click();
+  await expect(page).toHaveURL(`/dashboard/${secondAccount}/organization/audit`);
+  await expect(page.getByText("Organization owners and admins can view the audit log.")).toBeVisible();
+  await expect(audit).toHaveCount(0);
+  await expect(page.getByText("display name changed")).toHaveCount(0);
+  expect(memberOrgAuditReads).toEqual([]);
 });
 
 test("catalog keeps search and view on return from a model and labels sample sorts", async ({ page }) => {

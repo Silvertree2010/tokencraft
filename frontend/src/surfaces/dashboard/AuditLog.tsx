@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge, Button, Card, Select, ToggleChips } from "@/components/ui";
 import { UserAvatar } from "@/components/UserAvatar";
-import { api, type ApiAccount, type ApiAccountUser, type ApiMember, type AuditItem, type AuditPage } from "@/lib/api";
+import { api, type ApiAccountUser, type ApiMember, type AuditItem, type AuditPage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useOrg } from "@/lib/org";
 import { WorkspaceHeader } from "./WorkspacePage";
 
 const auditReadTimeoutMs = 15_000;
-type Tab = "mine" | "org" | "members";
 type ReadPage = (before: string | undefined, signal: AbortSignal) => Promise<AuditPage>;
 type ActorDirectory = {
   infos: Record<string, ApiAccountUser>;
@@ -56,52 +55,42 @@ export default function AuditLog() {
   const { user } = useAuth();
   const { current, loading } = useOrg();
   if (loading || !user) return null;
-  return <AuditWorkspace key={`${user.id}/${current?.account_id ?? ""}/${current?.role ?? ""}`} account={current} />;
+  return <PersonalAudit key={`${user.id}/${current?.account_id ?? ""}/${current?.role ?? ""}`} accountId={current?.account_id} />;
 }
 
-function AuditWorkspace({ account }: { account: ApiAccount | null }) {
-  const accountId = account?.account_id ?? "";
-  const [tab, setTab] = useState<Tab>("mine");
+function PersonalAudit({ accountId }: { accountId?: string }) {
   const actors = useUserInfos(accountId);
-  const isOrgAdmin = account?.role === "owner" || account?.role === "admin";
+  return (
+    <div className="mx-auto max-w-7xl space-y-5">
+      <WorkspaceHeader title="My activity" description="Your account activity, including private events." />
+      <Card className="overflow-hidden">
+        <AuditList readPage={readMyPage} actors={actors} />
+      </Card>
+    </div>
+  );
+}
+
+export function OrganizationAudit({ accountId }: { accountId: string }) {
+  const [tab, setTab] = useState<"org" | "members">("org");
+  const actors = useUserInfos(accountId);
   const readOrgPage = useCallback<ReadPage>((before, signal) =>
     api.accountAuditLogs(accountId, before, undefined, signal), [accountId]);
 
-  const tabs: { key: Tab; label: string }[] = [
-    { key: "mine", label: "My Activity" },
-    ...(isOrgAdmin ? [
-      { key: "org" as Tab, label: "Org Activity" },
-      { key: "members" as Tab, label: "Org Member Activity" },
-    ] : []),
-  ];
-
   return (
-    <div className="mx-auto max-w-7xl space-y-5">
-      <WorkspaceHeader title="Audit log" />
-
-      {tabs.length > 1 && (
-        <ToggleChips look="segmented" label="Audit activity" value={tab} onValueChange={setTab}
-          items={tabs.map((item) => ({ value: item.key, label: item.label }))} />
-      )}
-
-      {tab === "mine" && (
-        <AuditSection
-          title="My activity"
-          subtitle="Everything on your user — including items only you can see."
-          readPage={readMyPage}
-          actors={actors}
-        />
-      )}
-      {tab === "org" && isOrgAdmin && (
+    <section aria-label="Audit log" className="space-y-4">
+      <ToggleChips look="segmented" label="Audit activity" value={tab} onValueChange={setTab}
+        items={[{ value: "org", label: "Organization" }, { value: "members", label: "Members" }]} />
+      {tab === "org" ? (
         <AuditSection
           title="Organization activity"
-          subtitle="Membership, invitations, keys, and billing-profile events (admins only)."
+          subtitle="Membership changes, invitations, API keys, and billing profile updates."
           readPage={readOrgPage}
           actors={actors}
         />
+      ) : (
+        <MemberAuditSection accountId={accountId} actors={actors} />
       )}
-      {tab === "members" && isOrgAdmin && accountId && <MemberAuditSection accountId={accountId} actors={actors} />}
-    </div>
+    </section>
   );
 }
 
@@ -206,7 +195,7 @@ function MemberAuditSection({ accountId, actors }: { accountId: string; actors: 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
         <div>
           <h2 className="font-display font-semibold">Member activity</h2>
-          <p className="text-xs text-muted">A member's history — organization-visible items only.</p>
+          <p className="text-xs text-muted">Events visible to the organization for the selected member.</p>
         </div>
         <Select aria-label="Organization member" value={userId} onValueChange={(value) => setUserId(value)}
           className="w-56" disabled={!members?.length}>

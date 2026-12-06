@@ -8,10 +8,11 @@ import { useOrg } from "@/lib/org";
 import { gatewayEnabled, withProject } from "@/lib/gateway";
 import { OrganizationRouting } from "@/surfaces/projects/ProjectRouting";
 import { useProject } from "@/surfaces/projects/ProjectScope";
+import { OrganizationAudit } from "./AuditLog";
 import { OrganizationGeneral } from "./OrganizationGeneral";
 import { WorkspaceHeader, sectionLinkClass, sectionNavClass } from "./WorkspacePage";
 
-export default function Organization({ routing = false }: { routing?: boolean }) {
+export default function Organization({ section = "general" }: { section?: "general" | "routing-policy" | "audit" }) {
   const { current, loading, withScope } = useOrg();
   const { project } = useProject();
   const { hash } = useLocation();
@@ -19,30 +20,37 @@ export default function Organization({ routing = false }: { routing?: boolean })
   const accountId = current?.account_id;
 
   useEffect(() => {
-    if (loading || !accountId || routing || hash !== "#general") return;
+    if (loading || !accountId || section !== "general" || hash !== "#general") return;
     generalHeading.current?.focus({ preventScroll: true });
     generalHeading.current?.scrollIntoView({ block: "start" });
-  }, [accountId, hash, loading, routing]);
+  }, [accountId, hash, loading, section]);
 
   if (loading) return <p className="text-muted" role="status">Loading organization…</p>;
   if (!current) return <p className="text-muted">You don't belong to any organization yet.</p>;
 
-  const canManageRouting = gatewayEnabled && (current.role === "owner" || current.role === "admin");
+  const canManage = current.role === "owner" || current.role === "admin";
+  const organizationPath = (suffix = "") => withProject(withScope("/organization" + suffix), project?.id);
 
   return (
     <div className="mx-auto max-w-7xl space-y-5">
       <WorkspaceHeader title="Organization" />
-      {canManageRouting && (
+      {canManage && (
         <nav aria-label="Organization sections" className={sectionNavClass}>
-          <NavLink end className={sectionLinkClass} to={withProject(withScope("/organization"), project?.id)}>General and members</NavLink>
-          <NavLink className={sectionLinkClass} to={withProject(withScope("/organization/routing-policy"), project?.id)}>Routing policy</NavLink>
+          <NavLink end className={sectionLinkClass} to={organizationPath()}>General and members</NavLink>
+          {gatewayEnabled && <NavLink className={sectionLinkClass} to={organizationPath("/routing-policy")}>Routing policy</NavLink>}
+          <NavLink className={sectionLinkClass} to={organizationPath("/audit")}>Audit log</NavLink>
         </nav>
       )}
       <div className="max-w-4xl space-y-6">
-        {routing ? (
-          canManageRouting ? <OrganizationRouting key={current.account_id} accountId={current.account_id} />
+        {section === "routing-policy" && (
+          canManage ? <OrganizationRouting key={current.account_id} accountId={current.account_id} />
             : <p role="status" className="text-sm text-muted">Organization owners and admins can manage routing policy.</p>
-        ) : <>
+        )}
+        {section === "audit" && (
+          canManage ? <OrganizationAudit key={current.account_id} accountId={current.account_id} />
+            : <p role="status" className="text-sm text-muted">Organization owners and admins can view the audit log.</p>
+        )}
+        {section === "general" && <>
           <section aria-labelledby="general" className="space-y-3">
             <h2 id="general" ref={generalHeading} tabIndex={-1} className="scroll-mt-20 font-display text-lg font-semibold">
               General

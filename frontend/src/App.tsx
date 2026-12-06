@@ -222,7 +222,8 @@ export default function App() {
           <Route path="/dashboard/:accountId?/billing" element={<BillingRoute />} />
           <Route path="/dashboard/:accountId?/keys" element={<Keys />} />
           <Route path="/dashboard/:accountId?/organization" element={<Organization />} />
-          {gatewayEnabled && <Route path="/dashboard/:accountId?/organization/routing-policy" element={<Organization routing />} />}
+          {gatewayEnabled && <Route path="/dashboard/:accountId?/organization/routing-policy" element={<Organization section="routing-policy" />} />}
+          <Route path="/dashboard/:accountId?/organization/audit" element={<Organization section="audit" />} />
           <Route path="/dashboard/:accountId?/business" element={<LegacyBusinessRoute />} />
           <Route path="/dashboard/:accountId?/audit" element={<AuditLogPage />} />
           {/* User-scoped (never carries an account id). */}

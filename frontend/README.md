@@ -70,3 +70,9 @@ Catalog usage figures and rankings use deterministic fixture data. See the [cata
 ## API and usage
 
 The searchable reference at `/docs/api` uses the [gateway OpenAPI contract](../contracts/openapi.json). For quote, submission, receipt recovery, and results, see the [API walkthrough](../docs/api-schema.md).
+
+## Audit activity
+
+Organization owners and admins can review organization and member activity under **Manage → Organization → Audit log**. Open **User settings → My activity** to see your personal audit trail.
+
+Service and request logs are available through the [private Operations collector](../deploy/monitoring/README.md#search-service-and-request-logs).

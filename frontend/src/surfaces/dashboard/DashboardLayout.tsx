@@ -1,7 +1,7 @@
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import {
   BarChart3, BookOpen, Boxes, Building2, CreditCard, Folder, KeyRound, LayoutDashboard, ListTree,
-  LogOut, Mail, Menu as MenuIcon, Plug, ScrollText, Settings, Shield, Sparkles, Workflow,
+  LogOut, Mail, Menu as MenuIcon, Plug, Settings, Shield, Sparkles, Workflow,
 } from "lucide-react";
 import { ApiStatusBanner } from "@/components/ApiStatusBanner";
 import { Logo, Menu, MenuItem, MenuSeparator, ThemeToggle, Select, iconButton } from "@/components/ui";
@@ -162,7 +162,6 @@ function WorkspaceLinks({ mobile = false }: { mobile?: boolean }) {
         ...(!gatewayEnabled ? [{ to: withScope(""), label: "Overview", icon: LayoutDashboard, end: true }] : []),
         { to: scoped("/requests"), label: "Requests", icon: ListTree },
         ...(gatewayEnabled ? [{ to: scoped("/usage"), label: "Usage", icon: BarChart3 }] : []),
-        { to: scoped("/audit"), label: "Audit log", icon: ScrollText },
       ],
     },
     {
